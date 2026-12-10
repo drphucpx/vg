@@ -91,8 +91,12 @@ function hash2d(x, y) {
   return n - Math.floor(n);
 }
 
-// Scene 1: Anh1.png (Default ⭐ - Golden Mountain Lake Sunset)
-writeRgbPng(path.join(demoDir, "Anh1.png"), 1024, 576, (u, v, x, y) => {
+// Scene 1: Anh1.png (Default ⭐ - skip if real Anh1.* already exists in public/demo/)
+const hasRealAnh1 = fs
+  .readdirSync(demoDir)
+  .some((f) => /^anh1\.(jpg|jpeg|png|webp|avif)$/i.test(f));
+
+if (!hasRealAnh1) writeRgbPng(path.join(demoDir, "Anh1.png"), 1024, 576, (u, v, x, y) => {
   const horizon = 0.68;
   // Mountain silhouette height
   const mtnFar =
