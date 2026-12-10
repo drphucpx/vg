@@ -19,7 +19,7 @@ export async function POST(req: NextRequest) {
       logId?: string;
       email?: string;
       displayName?: string;
-      loginMethod?: "Google OAuth" | "Demo Gmail";
+      loginMethod?: "Google OAuth" | "Email" | "Demo Gmail";
       activeScene?: string;
       durationSeconds?: number;
     };

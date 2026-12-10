@@ -119,12 +119,12 @@ export class SessionAnalyticsTracker {
 
   private email: string;
   private displayName: string;
-  private loginMethod: "Google OAuth" | "Demo Gmail";
+  private loginMethod: "Google OAuth" | "Email" | "Demo Gmail";
 
   constructor(opts: {
     email: string;
     displayName: string;
-    loginMethod: "Google OAuth" | "Demo Gmail";
+    loginMethod: "Google OAuth" | "Email" | "Demo Gmail";
     activeScene: string;
     onLogIdChange?: (logId: string, startedAtMs: number) => void;
   }) {

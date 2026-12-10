@@ -251,28 +251,28 @@ export function ScenicLoungeApp() {
           window.location.search.includes("authError=");
 
         if (!isManualSwitch && !hasAuthError) {
-          if (oauthAvailable) {
-            // Zero-click Google OAuth auto-login when configured
-            window.location.href = "/api/auth/google";
-            return;
-          }
-
-          // Auto-login with last remembered Gmail (or default Gmail) in local mode
+          // Only auto-login if this browser already remembered the user's own email
           const rememberedGmail =
-            (typeof window !== "undefined" &&
-              localStorage.getItem("scenic_lounge_last_gmail")) ||
-            "admin@scenic-lounge.demo";
+            typeof window !== "undefined"
+              ? localStorage.getItem("scenic_lounge_last_gmail")
+              : null;
 
-          const autoRes = await fetch("/api/auth/demo", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email: rememberedGmail }),
-          });
-          if (autoRes.ok && !cancelled) {
-            const autoData = await autoRes.json();
-            if (autoData.user && autoData.profile) {
-              applyAuthenticatedProfile(autoData.user, autoData.profile, true);
-              return;
+          if (
+            rememberedGmail &&
+            rememberedGmail.includes("@") &&
+            rememberedGmail !== "admin@scenic-lounge.demo"
+          ) {
+            const autoRes = await fetch("/api/auth/demo", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ email: rememberedGmail }),
+            });
+            if (autoRes.ok && !cancelled) {
+              const autoData = await autoRes.json();
+              if (autoData.user && autoData.profile) {
+                applyAuthenticatedProfile(autoData.user, autoData.profile, true);
+                return;
+              }
             }
           }
         }

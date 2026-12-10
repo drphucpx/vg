@@ -79,7 +79,7 @@ export interface AuthUser {
   email: string;
   displayName: string;
   avatarUrl?: string;
-  loginMethod: "Google OAuth" | "Demo Gmail";
+  loginMethod: "Google OAuth" | "Email" | "Demo Gmail";
   isAdmin: boolean;
 }
 
@@ -163,7 +163,7 @@ export interface LoginLog {
   Time: string; // HH:mm:ss
   Email: string;
   DisplayName: string;
-  LoginMethod: "Google OAuth" | "Demo Gmail";
+  LoginMethod: "Google OAuth" | "Email" | "Demo Gmail";
   ActiveScene: string;
   LastActiveTime: string; // dd/MM/yyyy HH:mm:ss (Asia/Ho_Chi_Minh)
   DurationSeconds: number;

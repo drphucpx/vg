@@ -186,11 +186,13 @@ export async function getGoogleServiceAccountToken(
     return cachedSaToken.token;
   }
 
-  const email = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL!;
-  const privateKey = process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY!.replace(
-    /\\n/g,
-    "\n"
-  );
+  const email = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL!
+    .trim()
+    .replace(/^["']|["']$/g, "");
+  const privateKey = process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY!
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .replace(/\\n/g, "\n");
 
   const now = Math.floor(Date.now() / 1000);
   const header = Buffer.from(
