@@ -4,6 +4,48 @@ import { getGoogleServiceAccountToken } from "@/lib/googleAuth";
 export const DEFAULT_SHEETS_ID =
   process.env.GOOGLE_SHEETS_ID || "1Y4V_y1_9yR5XiOFDCLxB0-0tcubZp09CVg_hbBy5m64";
 
+const REQUIRED_TABS = ["Scenes", "UserProfiles", "LoginLogs"];
+let tabsEnsured = false;
+
+async function ensureSheetTabs(token: string, spreadsheetId: string) {
+  if (tabsEnsured) return;
+  const metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    spreadsheetId
+  )}?fields=sheets.properties.title`;
+  const metaRes = await fetch(metaUrl, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+  });
+  if (!metaRes.ok) return;
+  const meta = (await metaRes.json()) as {
+    sheets?: Array<{ properties?: { title?: string } }>;
+  };
+  const existing = new Set(
+    (meta.sheets || []).map((s) => s.properties?.title || "")
+  );
+  const missing = REQUIRED_TABS.filter((t) => !existing.has(t));
+  if (missing.length > 0) {
+    await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        spreadsheetId
+      )}:batchUpdate`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          requests: missing.map((title) => ({
+            addSheet: { properties: { title } },
+          })),
+        }),
+      }
+    );
+  }
+  tabsEnsured = true;
+}
+
 async function writeSheetRange(
   token: string,
   spreadsheetId: string,
@@ -46,6 +88,9 @@ export async function syncAllToGoogleSheets(payload: {
   }
 
   try {
+    // Auto-create Scenes / UserProfiles / LoginLogs tabs if missing
+    await ensureSheetTabs(token, spreadsheetId);
+
     // 1. Scenes tab
     const sceneRows: (string | number)[][] = [
       ["SceneID", "Name", "FileName", "Mode", "IsDefault", "UpdatedAt"],
@@ -133,6 +178,7 @@ export async function loadUserProfileFromSheet(
   if (!token) return null;
 
   try {
+    await ensureSheetTabs(token, DEFAULT_SHEETS_ID);
     const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
       DEFAULT_SHEETS_ID
     )}/values/${encodeURIComponent("UserProfiles!A2:F500")}`;
@@ -167,6 +213,7 @@ export async function upsertUserProfileToSheet(
   if (!token) return;
 
   try {
+    await ensureSheetTabs(token, DEFAULT_SHEETS_ID);
     const listUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
       DEFAULT_SHEETS_ID
     )}/values/${encodeURIComponent("UserProfiles!A2:A500")}`;
@@ -223,6 +270,7 @@ export async function appendLoginLogToSheet(log: LoginLog): Promise<void> {
   if (!token) return;
 
   try {
+    await ensureSheetTabs(token, DEFAULT_SHEETS_ID);
     const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
       DEFAULT_SHEETS_ID
     )}/values/${encodeURIComponent("LoginLogs!A:K")}:append?valueInputOption=USER_ENTERED`;
