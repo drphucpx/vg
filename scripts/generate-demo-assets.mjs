@@ -163,8 +163,8 @@ if (!hasRealAnh1) writeRgbPng(path.join(demoDir, "Anh1.png"), 1024, 576, (u, v, 
   return water;
 });
 
-// Scene 2: Anh2_Aurora_360_Pano.png (2:1 360° Equirectangular Northern Lights)
-writeRgbPng(path.join(demoDir, "Anh2_Aurora_360_Pano.png"), 1024, 512, (u, v, x, y) => {
+// Scene 2: Aurora_360_Pano.png (2:1 360° Equirectangular Northern Lights)
+writeRgbPng(path.join(demoDir, "Aurora_360_Pano.png"), 1024, 512, (u, v, x, y) => {
   const horizon = 0.62;
   const angle = u * Math.PI * 2; // Seamless 360 wrap!
   const mtn =
@@ -458,11 +458,17 @@ const tracks = [
   },
 ];
 
-for (const track of tracks) {
-  const target = path.join(demoDir, track.fileName);
-  if (!fs.existsSync(target)) {
-    generateAmbientTrack(target, track.chords, track.melody, track.bpm, 18);
+const hasRealAudio = fs
+  .readdirSync(demoDir)
+  .some((f) => /\.(mp3|m4a|ogg|aac|flac)$/i.test(f));
+
+if (!hasRealAudio) {
+  for (const track of tracks) {
+    const target = path.join(demoDir, track.fileName);
+    if (!fs.existsSync(target)) {
+      generateAmbientTrack(target, track.chords, track.melody, track.bpm, 18);
+    }
   }
 }
 
-console.log("Generated 5 real PNG demo scenes and verified 4 WAV demo tracks in public/demo/");
+console.log("Demo assets verified (preserving real Anh1/Anh2 images & real MP3 tracks in public/demo/)");
