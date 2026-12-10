@@ -87,11 +87,6 @@ export function OnlineUsersWidget({
                           Bạn
                         </span>
                       )}
-                      {p.isBot && (
-                        <span className="rounded bg-violet-500/25 px-1.5 py-0.2 text-[9px] font-medium text-violet-200">
-                          Bot
-                        </span>
-                      )}
                     </div>
                     <div className="truncate text-[10px] text-slate-400">
                       {p.email}
