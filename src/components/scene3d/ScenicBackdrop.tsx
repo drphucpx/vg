@@ -245,12 +245,12 @@ export function ScenicBackdrop({
       };
     }, [texAspect]);
 
-  // 2. Full 360° Seamless Cylindrical Panorama Ring (Anh3, Anh4, Anh5)
+  // 2. Full 360° Seamless Cylindrical Panorama Ring (Expansive wide radius + tall sky view!)
   const { cyl360Geo, cyl360RimGeo, cyl360LedGeo, cyl360Height } = useMemo(() => {
-    const radius = 14.2;
+    const radius = 19.5;
     const circumference = Math.PI * 2 * radius;
-    const naturalH = circumference / Math.max(3.2, Math.min(5.2, texAspect));
-    const height = Math.max(13.5, Math.min(20.5, naturalH));
+    const naturalH = circumference / Math.max(3.2, Math.min(5.0, texAspect));
+    const height = Math.max(20.5, Math.min(27.5, naturalH));
     const geo = new THREE.CylinderGeometry(
       radius,
       radius,
@@ -267,8 +267,8 @@ export function ScenicBackdrop({
     }
     uv.needsUpdate = true;
 
-    const rim = new THREE.TorusGeometry(radius - 0.05, 0.14, 14, 112);
-    const led = new THREE.TorusGeometry(radius - 0.17, 0.04, 12, 112);
+    const rim = new THREE.TorusGeometry(radius - 0.05, 0.16, 14, 112);
+    const led = new THREE.TorusGeometry(radius - 0.18, 0.045, 12, 112);
     return { cyl360Geo: geo, cyl360RimGeo: rim, cyl360LedGeo: led, cyl360Height: height };
   }, [texAspect]);
 
@@ -296,7 +296,7 @@ export function ScenicBackdrop({
 
       {/* Mode B: Full 360° Seamless Cylindrical Panoramic Ring (seam at +Z behind viewer, hero center u=0.5 straight ahead at -Z) */}
       <group
-        position={[0, cyl360Height * 0.42, 2.4]}
+        position={[0, cyl360Height * 0.46, 2.4]}
         rotation={[0, 0, 0]}
         visible={isCylinder360}
       >

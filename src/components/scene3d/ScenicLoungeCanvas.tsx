@@ -129,18 +129,25 @@ function CameraAndMovementRig({
 
   useEffect(() => {
     if (!controlsRef.current) return;
+    if (camera instanceof THREE.PerspectiveCamera) {
+      const targetFov = isFull360 ? 66 : 48;
+      if (camera.fov !== targetFov) {
+        camera.fov = targetFov;
+        camera.updateProjectionMatrix();
+      }
+    }
     if (cameraPreset === "overview") {
       if (isFull360) {
-        // Center orbit inside the 360° panoramic ring for crisp, undistorted full 360° rotation
-        camera.position.set(0, 3.0, 7.6);
-        controlsRef.current.target.set(0, 2.25, 2.4);
+        // Wide-angle sweeping 360° view angled higher up so the full upper vista & sky shine
+        camera.position.set(0, 2.4, 8.8);
+        controlsRef.current.target.set(0, 4.6, 2.4);
       } else {
         camera.position.set(0, 4.2, 10.4);
         controlsRef.current.target.set(0, 2.35, -2.2);
       }
     } else if (cameraPreset === "closeup") {
       camera.position.set(0, 2.55, 5.7);
-      controlsRef.current.target.set(0, 2.6, isFull360 ? 0.2 : -6.5);
+      controlsRef.current.target.set(0, isFull360 ? 4.2 : 2.6, isFull360 ? 0.2 : -6.5);
     } else if (cameraPreset === "follow" && localPlayer) {
       const [px, py, pz] = localPlayer.position;
       camera.position.set(px, py + 2.6, pz + 4.2);
@@ -259,9 +266,9 @@ function CameraAndMovementRig({
       enableDamping
       dampingFactor={0.07}
       minDistance={1.8}
-      maxDistance={isFull360 ? 11.8 : 19}
-      maxPolarAngle={Math.PI * 0.485}
-      minPolarAngle={0.18}
+      maxDistance={isFull360 ? 15.0 : 19}
+      maxPolarAngle={isFull360 ? Math.PI * 0.72 : Math.PI * 0.56}
+      minPolarAngle={0.14}
       target={[0, 2.35, -2.2]}
     />
   );
