@@ -38,9 +38,9 @@ export async function GET(
         size?: string;
       };
       const fileSize = Number(meta.size || 0);
-      // Use Google's edge WebP resizing for thumbnails or large (>5MB) images
+      // Use Google's edge 4K WebP resizing for thumbnails or large (>5MB) panoramas
       if (meta.thumbnailLink && (isThumb || fileSize > 5 * 1024 * 1024)) {
-        const targetDim = isThumb ? "w480-rw" : "w2560-rw";
+        const targetDim = isThumb ? "w640-rw" : "w4096-rw";
         const optimizedUrl = meta.thumbnailLink.replace(/=s\d+.*$/, `=${targetDim}`);
         const optRes = await fetch(optimizedUrl);
         if (optRes.ok) {

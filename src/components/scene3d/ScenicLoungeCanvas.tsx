@@ -130,9 +130,9 @@ function CameraAndMovementRig({
     if (!controlsRef.current) return;
     if (cameraPreset === "overview") {
       if (isFull360) {
-        // Center orbit inside the 360° panoramic ring for effortless full 360° rotation!
-        camera.position.set(0, 3.3, 8.2);
-        controlsRef.current.target.set(0, 2.3, 2.4);
+        // Center orbit inside the 360° panoramic ring for crisp, undistorted full 360° rotation
+        camera.position.set(0, 3.0, 7.6);
+        controlsRef.current.target.set(0, 2.25, 2.4);
       } else {
         camera.position.set(0, 4.2, 10.4);
         controlsRef.current.target.set(0, 2.35, -2.2);
@@ -258,7 +258,7 @@ function CameraAndMovementRig({
       enableDamping
       dampingFactor={0.07}
       minDistance={1.8}
-      maxDistance={isFull360 ? 15.5 : 19}
+      maxDistance={isFull360 ? 11.8 : 19}
       maxPolarAngle={Math.PI * 0.485}
       minPolarAngle={0.18}
       target={[0, 2.35, -2.2]}
@@ -420,16 +420,16 @@ export const ScenicLoungeCanvas = forwardRef<
           onContinuousMove={onContinuousMove}
         />
 
-        {/* Selective HDR Bloom (threshold > 1.05 preserves crisp photography) + subtle cinematic Vignette */}
+        {/* Selective HDR Bloom (threshold 1.18 keeps scenic photos 100% razor-sharp!) + subtle cinematic Vignette */}
         <EffectComposer multisampling={0}>
           <Bloom
-            intensity={0.38}
-            luminanceThreshold={1.08}
-            luminanceSmoothing={0.28}
-            radius={0.34}
+            intensity={0.35}
+            luminanceThreshold={1.18}
+            luminanceSmoothing={0.22}
+            radius={0.3}
             mipmapBlur
           />
-          <Vignette eskil={false} offset={0.24} darkness={0.38} />
+          <Vignette eskil={false} offset={0.24} darkness={0.34} />
         </EffectComposer>
       </Canvas>
     </div>

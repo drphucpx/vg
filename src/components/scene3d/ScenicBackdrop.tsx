@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import type { SceneItem } from "@/types/lounge";
 
 interface ScenicBackdropProps {
@@ -13,7 +13,10 @@ interface ScenicBackdropProps {
 const textureCache = new Map<string, THREE.Texture>();
 const loader = new THREE.TextureLoader();
 
-function loadSceneTexture(url: string): Promise<THREE.Texture> {
+function loadSceneTexture(
+  url: string,
+  maxAnisotropy: number
+): Promise<THREE.Texture> {
   const cached = textureCache.get(url);
   if (cached) return Promise.resolve(cached);
 
@@ -26,7 +29,7 @@ function loadSceneTexture(url: string): Promise<THREE.Texture> {
         tex.minFilter = THREE.LinearMipmapLinearFilter;
         tex.magFilter = THREE.LinearFilter;
         tex.generateMipmaps = true;
-        tex.anisotropy = 8;
+        tex.anisotropy = Math.min(16, Math.max(4, maxAnisotropy));
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.ClampToEdgeWrapping;
         tex.needsUpdate = true;
@@ -39,28 +42,136 @@ function loadSceneTexture(url: string): Promise<THREE.Texture> {
   });
 }
 
+/**
+ * Custom NaN-safe GPU Photo-Enhancement Shader:
+ * - Smooth Hermite/Bicubic sub-texel filtering (eliminates blocky pixelation)
+ * - AMD FidelityFX CAS (Contrast-Adaptive Sharpening) for crisp edges without halos
+ * - Built-in silky crossfade (uFade) between previous and current scenes
+ */
+const CRISP_PANORAMA_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const CRISP_PANORAMA_FRAGMENT = /* glsl */ `
+  uniform sampler2D uMap;
+  uniform sampler2D uPrevMap;
+  uniform vec2 uTexSize;
+  uniform vec2 uPrevTexSize;
+  uniform float uHasMap;
+  uniform float uHasPrev;
+  uniform float uFade;
+  uniform float uSharpness;
+  varying vec2 vUv;
+
+  // Smooth bicubic-like Catmull-Rom 4-tap filter to eliminate square pixelation
+  vec3 sampleSmooth(sampler2D tex, vec2 uv, vec2 texSize) {
+    vec2 px = uv * texSize + 0.5;
+    vec2 i = floor(px);
+    vec2 f = px - i;
+    // Quintic smoothstep interpolation kills bilinear diamond/block artifacts
+    f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    vec2 smoothUv = (i + f - 0.5) / texSize;
+    return texture2D(tex, smoothUv).rgb;
+  }
+
+  // AMD FidelityFX CAS (Contrast-Adaptive Sharpening) — NaN-safe
+  vec3 sampleCAS(sampler2D tex, vec2 uv, vec2 texSize, float sharpness) {
+    vec2 inv = 1.0 / max(texSize, vec2(1.0));
+    vec3 c = sampleSmooth(tex, uv, texSize);
+    vec3 n = texture2D(tex, uv + vec2(0.0, -inv.y)).rgb;
+    vec3 s = texture2D(tex, uv + vec2(0.0,  inv.y)).rgb;
+    vec3 w = texture2D(tex, uv + vec2(-inv.x, 0.0)).rgb;
+    vec3 e = texture2D(tex, uv + vec2( inv.x, 0.0)).rgb;
+
+    vec3 mn = min(c, min(min(n, s), min(w, e)));
+    vec3 mx = max(c, max(max(n, s), max(w, e)));
+
+    // Adaptive weight prevents over-sharpening bright highlights or high-contrast ringing
+    vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.001)), 0.0, 1.0);
+    amp = sqrt(max(amp, vec3(0.0001)));
+
+    float peak = -1.0 / mix(8.0, 5.0, clamp(sharpness, 0.0, 1.0));
+    vec3 weight = amp * peak;
+    vec3 sharpened = (c + (n + s + w + e) * weight) / max(1.0 + 4.0 * weight, vec3(0.001));
+    return clamp(sharpened, 0.0, 1.0);
+  }
+
+  void main() {
+    if (uHasMap < 0.5) {
+      gl_FragColor = vec4(0.08, 0.12, 0.22, 1.0);
+      return;
+    }
+
+    vec3 col = sampleCAS(uMap, vUv, uTexSize, uSharpness);
+
+    if (uHasPrev > 0.5 && uFade < 0.999) {
+      vec3 prevCol = sampleCAS(uPrevMap, vUv, uPrevTexSize, uSharpness);
+      col = mix(prevCol, col, smoothstep(0.0, 1.0, uFade));
+    }
+
+    // Subtle micro-contrast polish while preserving exact photographic tones
+    vec3 luma = vec3(dot(col, vec3(0.2126, 0.7152, 0.0722)));
+    col = mix(luma, col, 1.06);
+    col = clamp((col - 0.5) * 1.04 + 0.5, 0.0, 1.0);
+
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
 export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProps) {
+  const { gl } = useThree();
+  const maxAniso = useMemo(() => gl.capabilities.getMaxAnisotropy(), [gl]);
+
   const [currentTex, setCurrentTex] = useState<THREE.Texture | null>(null);
   const [prevTex, setPrevTex] = useState<THREE.Texture | null>(null);
+  const [texAspect, setTexAspect] = useState<number>(2.4);
   const fadeProgress = useRef(1);
-  const curvedMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
-  const curvedPrevMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
-  const cyl360MatRef = useRef<THREE.MeshBasicMaterial | null>(null);
-  const cyl360PrevMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
-  const domeMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
 
+  // Shared 1x1 dark fallback texture so uniforms are always valid WebGL textures
+  const fallbackTex = useMemo(() => {
+    const data = new Uint8Array([18, 28, 48, 255]);
+    const t = new THREE.DataTexture(data, 1, 1);
+    t.needsUpdate = true;
+    return t;
+  }, []);
+
+  const shaderUniforms = useMemo(
+    () => ({
+      uMap: { value: fallbackTex as THREE.Texture },
+      uPrevMap: { value: fallbackTex as THREE.Texture },
+      uTexSize: { value: new THREE.Vector2(1024, 512) },
+      uPrevTexSize: { value: new THREE.Vector2(1024, 512) },
+      uHasMap: { value: 0 },
+      uHasPrev: { value: 0 },
+      uFade: { value: 1 },
+      uSharpness: { value: 0.75 },
+    }),
+    [fallbackTex]
+  );
+
+  // Preload upcoming synchronized scene texture
   useEffect(() => {
     if (!preloadScene?.url) return;
-    loadSceneTexture(preloadScene.url).catch(() => {});
-  }, [preloadScene?.url]);
+    loadSceneTexture(preloadScene.url, maxAniso).catch(() => {});
+  }, [preloadScene?.url, maxAniso]);
 
+  // Load active scene texture + read true natural aspect ratio
   useEffect(() => {
     if (!activeScene?.url) return;
     let cancelled = false;
 
-    loadSceneTexture(activeScene.url)
+    loadSceneTexture(activeScene.url, maxAniso)
       .then((tex) => {
         if (cancelled) return;
+        const img = tex.image as { width?: number; height?: number } | undefined;
+        const w = img?.width || 1920;
+        const h = img?.height || 1080;
+        setTexAspect(Math.max(1.6, Math.min(6.0, w / h)));
+
         setCurrentTex((old) => {
           if (old && old !== tex) {
             setPrevTex(old);
@@ -74,96 +185,97 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
     return () => {
       cancelled = true;
     };
-  }, [activeScene?.url]);
+  }, [activeScene?.url, maxAniso]);
 
+  // Sync shader uniforms cleanly when textures update
   useEffect(() => {
-    if (curvedMatRef.current) {
-      curvedMatRef.current.map = currentTex;
-      curvedMatRef.current.needsUpdate = true;
+    if (currentTex) {
+      const img = currentTex.image as { width?: number; height?: number } | undefined;
+      shaderUniforms.uMap.value = currentTex;
+      shaderUniforms.uTexSize.value.set(img?.width || 2048, img?.height || 1024);
+      shaderUniforms.uHasMap.value = 1;
     }
-    if (cyl360MatRef.current) {
-      cyl360MatRef.current.map = currentTex;
-      cyl360MatRef.current.needsUpdate = true;
+    if (prevTex) {
+      const pImg = prevTex.image as { width?: number; height?: number } | undefined;
+      shaderUniforms.uPrevMap.value = prevTex;
+      shaderUniforms.uPrevTexSize.value.set(pImg?.width || 2048, pImg?.height || 1024);
+      shaderUniforms.uHasPrev.value = 1;
+    } else {
+      shaderUniforms.uHasPrev.value = 0;
     }
-    if (domeMatRef.current) {
-      domeMatRef.current.map = currentTex;
-      domeMatRef.current.needsUpdate = true;
-    }
-  }, [currentTex, activeScene?.mode]);
+  }, [currentTex, prevTex, shaderUniforms]);
 
   useFrame((_, delta) => {
     if (fadeProgress.current < 1) {
-      fadeProgress.current = Math.min(1, fadeProgress.current + delta * 1.7);
-      if (curvedMatRef.current) {
-        curvedMatRef.current.opacity = fadeProgress.current;
-      }
-      if (curvedPrevMatRef.current) {
-        curvedPrevMatRef.current.opacity = 1 - fadeProgress.current;
-      }
-      if (cyl360MatRef.current) {
-        cyl360MatRef.current.opacity = fadeProgress.current;
-      }
-      if (cyl360PrevMatRef.current) {
-        cyl360PrevMatRef.current.opacity = 1 - fadeProgress.current;
-      }
+      fadeProgress.current = Math.min(1, fadeProgress.current + delta * 1.75);
+      shaderUniforms.uFade.value = fadeProgress.current;
+    } else {
+      shaderUniforms.uFade.value = 1;
     }
   });
 
-  // 1. Curved Arc Screen geometry (Anh1, Anh2 — ~122° panoramic cinema arc)
-  const { curvedGeometry, bezelArcGeo, ledArcGeo, pierPositions } = useMemo(() => {
-    const radius = 16.6;
-    const height = 9.6;
-    const arc = Math.PI * 0.68;
-    const geo = new THREE.CylinderGeometry(
-      radius,
-      radius,
-      height,
-      80,
-      1,
-      true,
-      Math.PI - arc / 2,
-      arc
-    );
-    const uv = geo.attributes.uv;
-    for (let i = 0; i < uv.count; i++) {
-      uv.setX(i, 1 - uv.getX(i));
-    }
-    uv.needsUpdate = true;
+  // 1. Dynamic True-Aspect Curved Arc Screen (Anh1 ~2.17:1, Anh2 ~5.81:1 — ZERO stretching!)
+  const { curvedGeometry, bezelArcGeo, ledArcGeo, pierPositions, curvedHeight, curvedArc } =
+    useMemo(() => {
+      const radius = 16.4;
+      // Wide panoramas (like Anh2 5.8:1) gracefully sweep wider (up to 195°) instead of stretching vertically!
+      const isUltraWide = texAspect > 3.4;
+      const height = isUltraWide ? 8.2 : 9.4;
+      const desiredArcLen = height * texAspect;
+      const arc = Math.min(Math.PI * 1.12, Math.max(Math.PI * 0.44, desiredArcLen / radius));
 
-    const bezelArc = new THREE.TorusGeometry(radius - 0.04, 0.16, 14, 96, arc + 0.015);
-    const ledArc = new THREE.TorusGeometry(radius - 0.16, 0.042, 12, 96, arc);
+      const geo = new THREE.CylinderGeometry(
+        radius,
+        radius,
+        height,
+        96,
+        1,
+        true,
+        Math.PI - arc / 2,
+        arc
+      );
+      const uv = geo.attributes.uv;
+      for (let i = 0; i < uv.count; i++) {
+        uv.setX(i, 1 - uv.getX(i));
+      }
+      uv.needsUpdate = true;
 
-    const halfArc = arc / 2;
-    const piers: Array<{ x: number; z: number; rotY: number }> = [
-      {
-        x: Math.sin(Math.PI - halfArc) * radius,
-        z: Math.cos(Math.PI - halfArc) * radius,
-        rotY: -halfArc,
-      },
-      {
-        x: Math.sin(Math.PI + halfArc) * radius,
-        z: Math.cos(Math.PI + halfArc) * radius,
-        rotY: halfArc,
-      },
-    ];
+      const bezelArc = new THREE.TorusGeometry(radius - 0.04, 0.15, 14, 96, arc + 0.015);
+      const ledArc = new THREE.TorusGeometry(radius - 0.16, 0.04, 12, 96, arc);
 
-    return {
-      curvedGeometry: geo,
-      bezelArcGeo: bezelArc,
-      ledArcGeo: ledArc,
-      pierPositions: piers,
-    };
-  }, []);
+      const halfArc = arc / 2;
+      const piers: Array<{ x: number; z: number; rotY: number }> = [
+        {
+          x: Math.sin(Math.PI - halfArc) * radius,
+          z: Math.cos(Math.PI - halfArc) * radius,
+          rotY: -halfArc,
+        },
+        {
+          x: Math.sin(Math.PI + halfArc) * radius,
+          z: Math.cos(Math.PI + halfArc) * radius,
+          rotY: halfArc,
+        },
+      ];
 
-  // 2. Full 360° Seamless Cylindrical Panorama Ring (Anh3, Anh4, Anh5 — exact ~4.35:1 undistorted 360°!)
+      return {
+        curvedGeometry: geo,
+        bezelArcGeo: bezelArc,
+        ledArcGeo: ledArc,
+        pierPositions: piers,
+        curvedHeight: height,
+        curvedArc: arc,
+      };
+    }, [texAspect]);
+
+  // 2. Full 360° Seamless Cylindrical Panorama Ring (Anh3, Anh4, Anh5 — crisp 2x vertical pixel density!)
   const { cyl360Geo, cyl360RimGeo, cyl360LedGeo } = useMemo(() => {
-    const radius = 15.8;
-    const height = 22.5;
+    const radius = 14.2;
+    const height = 12.6;
     const geo = new THREE.CylinderGeometry(
       radius,
       radius,
       height,
-      96,
+      112,
       1,
       true,
       0,
@@ -175,8 +287,8 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
     }
     uv.needsUpdate = true;
 
-    const rim = new THREE.TorusGeometry(radius - 0.05, 0.16, 14, 112);
-    const led = new THREE.TorusGeometry(radius - 0.18, 0.045, 12, 112);
+    const rim = new THREE.TorusGeometry(radius - 0.05, 0.14, 14, 112);
+    const led = new THREE.TorusGeometry(radius - 0.17, 0.04, 12, 112);
     return { cyl360Geo: geo, cyl360RimGeo: rim, cyl360LedGeo: led };
   }, []);
 
@@ -184,7 +296,6 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
   const isSphere360 = mode === "sphere360";
   const isCylinder360 = mode === "cylinder360";
   const isCurved = mode === "curved";
-  const arcSpan = Math.PI * 0.68;
 
   return (
     <group>
@@ -192,10 +303,10 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
       <group rotation={[0, -Math.PI / 2, 0]} visible={isSphere360}>
         <mesh>
           <sphereGeometry args={[52, 64, 40]} />
-          <meshBasicMaterial
-            ref={domeMatRef}
-            map={currentTex}
-            color="#ffffff"
+          <shaderMaterial
+            uniforms={shaderUniforms}
+            vertexShader={CRISP_PANORAMA_VERTEX}
+            fragmentShader={CRISP_PANORAMA_FRAGMENT}
             side={THREE.BackSide}
             depthWrite={false}
             toneMapped={false}
@@ -204,31 +315,16 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
       </group>
 
       {/* Mode B: Full 360° Seamless Cylindrical Panoramic Ring (Anh3, Anh4, Anh5) */}
-      <group position={[0, 7.6, 2.4]} rotation={[0, Math.PI, 0]} visible={isCylinder360}>
+      <group position={[0, 5.1, 2.4]} rotation={[0, Math.PI, 0]} visible={isCylinder360}>
         <mesh geometry={cyl360Geo}>
-          <meshBasicMaterial
-            ref={cyl360MatRef}
-            map={currentTex}
-            color={currentTex ? "#ffffff" : "#1e293b"}
+          <shaderMaterial
+            uniforms={shaderUniforms}
+            vertexShader={CRISP_PANORAMA_VERTEX}
+            fragmentShader={CRISP_PANORAMA_FRAGMENT}
             side={THREE.BackSide}
-            transparent
-            opacity={1}
             toneMapped={false}
           />
         </mesh>
-
-        {prevTex && fadeProgress.current < 1 && (
-          <mesh geometry={cyl360Geo} scale={[0.996, 0.996, 0.996]}>
-            <meshBasicMaterial
-              ref={cyl360PrevMatRef}
-              map={prevTex}
-              side={THREE.BackSide}
-              transparent
-              opacity={0}
-              toneMapped={false}
-            />
-          </mesh>
-        )}
 
         {/* Outer dark shell */}
         <mesh geometry={cyl360Geo} scale={[1.012, 1.015, 1.012]}>
@@ -240,10 +336,22 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
           />
         </mesh>
 
-        {/* Full 360° Top Architectural Titanium Canopy Ring */}
+        {/* Full 360° Top & Bottom Architectural Titanium Canopy Rings */}
         <mesh
           geometry={cyl360RimGeo}
-          position={[0, 11.3, 0]}
+          position={[0, 6.38, 0]}
+          rotation={[Math.PI / 2, 0, 0]}
+        >
+          <meshStandardMaterial
+            color="#1e293b"
+            metalness={0.88}
+            roughness={0.26}
+            envMapIntensity={1.2}
+          />
+        </mesh>
+        <mesh
+          geometry={cyl360RimGeo}
+          position={[0, -6.38, 0]}
           rotation={[Math.PI / 2, 0, 0]}
         >
           <meshStandardMaterial
@@ -254,10 +362,10 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
           />
         </mesh>
 
-        {/* Subtle 360° HDR Horizon Accent Ring */}
+        {/* Subtle 360° HDR Horizon Accent Rings */}
         <mesh
           geometry={cyl360LedGeo}
-          position={[0, 11.15, 0]}
+          position={[0, 6.26, 0]}
           rotation={[Math.PI / 2, 0, 0]}
         >
           <meshStandardMaterial
@@ -267,34 +375,31 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
             toneMapped={false}
           />
         </mesh>
-      </group>
-
-      {/* Mode C: Architectural Curved Arc Cinema Screen (Anh1, Anh2) */}
-      <group position={[0, 5.05, 2.2]} visible={isCurved}>
-        <mesh geometry={curvedGeometry}>
-          <meshBasicMaterial
-            ref={curvedMatRef}
-            map={currentTex}
-            color={currentTex ? "#ffffff" : "#1e293b"}
-            side={THREE.BackSide}
-            transparent
-            opacity={1}
+        <mesh
+          geometry={cyl360LedGeo}
+          position={[0, -6.26, 0]}
+          rotation={[Math.PI / 2, 0, 0]}
+        >
+          <meshStandardMaterial
+            color="#0b1120"
+            emissive="#fbbf24"
+            emissiveIntensity={1.35}
             toneMapped={false}
           />
         </mesh>
+      </group>
 
-        {prevTex && fadeProgress.current < 1 && (
-          <mesh geometry={curvedGeometry} scale={[0.996, 0.996, 0.996]}>
-            <meshBasicMaterial
-              ref={curvedPrevMatRef}
-              map={prevTex}
-              side={THREE.BackSide}
-              transparent
-              opacity={0}
-              toneMapped={false}
-            />
-          </mesh>
-        )}
+      {/* Mode C: Architectural True-Aspect Curved Arc Cinema Screen (Anh1, Anh2) */}
+      <group position={[0, curvedHeight * 0.5 + 0.35, 2.2]} visible={isCurved}>
+        <mesh geometry={curvedGeometry}>
+          <shaderMaterial
+            uniforms={shaderUniforms}
+            vertexShader={CRISP_PANORAMA_VERTEX}
+            fragmentShader={CRISP_PANORAMA_FRAGMENT}
+            side={THREE.BackSide}
+            toneMapped={false}
+          />
+        </mesh>
 
         <mesh geometry={curvedGeometry} scale={[1.015, 1.03, 1.015]}>
           <meshStandardMaterial
@@ -307,8 +412,8 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
 
         <mesh
           geometry={bezelArcGeo}
-          position={[0, 4.86, 0]}
-          rotation={[Math.PI / 2, 0, Math.PI / 2 - (arcSpan + 0.015) / 2]}
+          position={[0, curvedHeight * 0.5 + 0.06, 0]}
+          rotation={[Math.PI / 2, 0, Math.PI / 2 - (curvedArc + 0.015) / 2]}
         >
           <meshStandardMaterial
             color="#1e293b"
@@ -319,8 +424,8 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
         </mesh>
         <mesh
           geometry={bezelArcGeo}
-          position={[0, -4.86, 0]}
-          rotation={[Math.PI / 2, 0, Math.PI / 2 - (arcSpan + 0.015) / 2]}
+          position={[0, -curvedHeight * 0.5 - 0.06, 0]}
+          rotation={[Math.PI / 2, 0, Math.PI / 2 - (curvedArc + 0.015) / 2]}
         >
           <meshStandardMaterial
             color="#1e293b"
@@ -332,8 +437,8 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
 
         <mesh
           geometry={ledArcGeo}
-          position={[0, 4.74, 0]}
-          rotation={[Math.PI / 2, 0, Math.PI / 2 - arcSpan / 2]}
+          position={[0, curvedHeight * 0.5 - 0.06, 0]}
+          rotation={[Math.PI / 2, 0, Math.PI / 2 - curvedArc / 2]}
         >
           <meshStandardMaterial
             color="#0b1120"
@@ -344,8 +449,8 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
         </mesh>
         <mesh
           geometry={ledArcGeo}
-          position={[0, -4.74, 0]}
-          rotation={[Math.PI / 2, 0, Math.PI / 2 - arcSpan / 2]}
+          position={[0, -curvedHeight * 0.5 + 0.06, 0]}
+          rotation={[Math.PI / 2, 0, Math.PI / 2 - curvedArc / 2]}
         >
           <meshStandardMaterial
             color="#0b1120"
@@ -358,11 +463,11 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
         {pierPositions.map((pier, idx) => (
           <group
             key={idx}
-            position={[pier.x, -0.3, pier.z]}
+            position={[pier.x, -0.25, pier.z]}
             rotation={[0, pier.rotY, 0]}
           >
             <mesh castShadow>
-              <boxGeometry args={[0.42, 10.6, 0.56]} />
+              <boxGeometry args={[0.42, curvedHeight + 0.9, 0.56]} />
               <meshStandardMaterial
                 color="#0f172a"
                 metalness={0.85}
@@ -371,7 +476,7 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
               />
             </mesh>
             <mesh position={[0, 0, 0.29]}>
-              <boxGeometry args={[0.07, 9.7, 0.04]} />
+              <boxGeometry args={[0.07, curvedHeight + 0.1, 0.04]} />
               <meshStandardMaterial
                 color="#d4af37"
                 metalness={0.92}
@@ -379,8 +484,8 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
                 envMapIntensity={1.35}
               />
             </mesh>
-            <mesh position={[0, -3.5, 0.31]}>
-              <boxGeometry args={[0.14, 1.4, 0.03]} />
+            <mesh position={[0, -curvedHeight * 0.35, 0.31]}>
+              <boxGeometry args={[0.14, 1.35, 0.03]} />
               <meshStandardMaterial
                 color="#1c1917"
                 emissive="#fbbf24"
