@@ -30,6 +30,10 @@ export function detectSceneMode(
   width?: number,
   height?: number
 ): SceneMode {
+  const base = stripExtension(fileName).trim().toLowerCase();
+  if (base === "anh1" || base === "anh2" || base === "anh6") {
+    return "curved";
+  }
   if (/equi/i.test(fileName)) {
     return "sphere360";
   }
@@ -38,8 +42,11 @@ export function detectSceneMode(
     if (ratio >= 1.9 && ratio <= 2.1) {
       return "sphere360";
     }
+    if (ratio >= 3.2 && ratio <= 5.0) {
+      return "cylinder360";
+    }
   }
-  if (/360|pano/i.test(fileName)) {
+  if (/^anh[345]\b/i.test(base) || /360|pano/i.test(fileName)) {
     return "cylinder360";
   }
   return "curved";
@@ -193,6 +200,12 @@ export async function scanDriveFolder(): Promise<DriveScanResult> {
     const scenes: SceneItem[] = [];
     const tracks: MusicTrack[] = [];
 
+    // Index pre-optimized 8K static assets in public/demo/ for instant Edge CDN serving
+    const local = scanLocalDemoDirectory();
+    const localSceneByBase = new Map(
+      local.scenes.map((s) => [stripExtension(s.fileName).toLowerCase(), s])
+    );
+
     for (const file of files) {
       const ext = path.extname(file.name).toLowerCase();
       const isImage =
@@ -204,12 +217,19 @@ export async function scanDriveFolder(): Promise<DriveScanResult> {
         const width = file.imageMediaMetadata?.width;
         const height = file.imageMediaMetadata?.height;
         const isDefault = isDefaultAnh1(file.name);
+        const baseKey = stripExtension(file.name).toLowerCase();
+        const static8k = localSceneByBase.get(baseKey);
+
         scenes.push({
           id: file.id,
           name: stripExtension(file.name),
           fileName: file.name,
-          url: `/api/drive/image/${file.id}`,
-          thumbnailUrl: `/api/drive/image/${file.id}?thumb=1`,
+          // Serve pre-optimized 8K Edge CDN static image when available (instant & crisp 8192px),
+          // otherwise stream live from Google Drive proxy at 8K WebP!
+          url: static8k ? static8k.url : `/api/drive/image/${file.id}`,
+          thumbnailUrl: static8k
+            ? static8k.url
+            : `/api/drive/image/${file.id}?thumb=1`,
           mode: detectSceneMode(file.name, width, height),
           isDefault,
           width,
@@ -232,8 +252,7 @@ export async function scanDriveFolder(): Promise<DriveScanResult> {
       }
     }
 
-    // Merge bundled local scenes (e.g. Anh3..Anh5 360°) that aren't in Drive yet
-    const local = scanLocalDemoDirectory();
+    // Merge any remaining bundled local scenes not yet in Drive
     const driveBaseNames = new Set(
       scenes.map((s) => stripExtension(s.fileName).toLowerCase())
     );

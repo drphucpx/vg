@@ -148,7 +148,7 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
       uHasMap: { value: 0 },
       uHasPrev: { value: 0 },
       uFade: { value: 1 },
-      uSharpness: { value: 0.75 },
+      uSharpness: { value: 0.48 },
     }),
     [fallbackTex]
   );
@@ -267,10 +267,13 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
       };
     }, [texAspect]);
 
-  // 2. Full 360° Seamless Cylindrical Panorama Ring (Anh3, Anh4, Anh5 — crisp 2x vertical pixel density!)
-  const { cyl360Geo, cyl360RimGeo, cyl360LedGeo } = useMemo(() => {
+  // 2. Full 360° Seamless Cylindrical Panorama Ring (True-aspect 8K!)
+  const { cyl360Geo, cyl360RimGeo, cyl360LedGeo, cyl360Height } = useMemo(() => {
     const radius = 14.2;
-    const height = 12.6;
+    const circumference = Math.PI * 2 * radius; // ~89.2m
+    // Match the loaded 8K panorama's exact natural aspect ratio (e.g. 3.57..4.39 -> ~20m..24m, capped nicely)
+    const naturalH = circumference / Math.max(3.2, Math.min(5.2, texAspect));
+    const height = Math.max(13.5, Math.min(20.5, naturalH));
     const geo = new THREE.CylinderGeometry(
       radius,
       radius,
@@ -289,8 +292,8 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
 
     const rim = new THREE.TorusGeometry(radius - 0.05, 0.14, 14, 112);
     const led = new THREE.TorusGeometry(radius - 0.17, 0.04, 12, 112);
-    return { cyl360Geo: geo, cyl360RimGeo: rim, cyl360LedGeo: led };
-  }, []);
+    return { cyl360Geo: geo, cyl360RimGeo: rim, cyl360LedGeo: led, cyl360Height: height };
+  }, [texAspect]);
 
   const mode = activeScene?.mode ?? "curved";
   const isSphere360 = mode === "sphere360";
@@ -314,8 +317,8 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
         </mesh>
       </group>
 
-      {/* Mode B: Full 360° Seamless Cylindrical Panoramic Ring (Anh3, Anh4, Anh5) */}
-      <group position={[0, 5.1, 2.4]} rotation={[0, Math.PI, 0]} visible={isCylinder360}>
+      {/* Mode B: Full 360° Seamless Cylindrical Panoramic Ring (Anh3, Anh4, Anh5 — True 8K!) */}
+      <group position={[0, cyl360Height * 0.42, 2.4]} rotation={[0, Math.PI, 0]} visible={isCylinder360}>
         <mesh geometry={cyl360Geo}>
           <shaderMaterial
             uniforms={shaderUniforms}
@@ -336,22 +339,10 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
           />
         </mesh>
 
-        {/* Full 360° Top & Bottom Architectural Titanium Canopy Rings */}
+        {/* Full 360° Top Architectural Titanium Canopy Ring */}
         <mesh
           geometry={cyl360RimGeo}
-          position={[0, 6.38, 0]}
-          rotation={[Math.PI / 2, 0, 0]}
-        >
-          <meshStandardMaterial
-            color="#1e293b"
-            metalness={0.88}
-            roughness={0.26}
-            envMapIntensity={1.2}
-          />
-        </mesh>
-        <mesh
-          geometry={cyl360RimGeo}
-          position={[0, -6.38, 0]}
+          position={[0, cyl360Height * 0.5 + 0.06, 0]}
           rotation={[Math.PI / 2, 0, 0]}
         >
           <meshStandardMaterial
@@ -362,28 +353,16 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
           />
         </mesh>
 
-        {/* Subtle 360° HDR Horizon Accent Rings */}
+        {/* Subtle 360° HDR Top Horizon Accent Ring */}
         <mesh
           geometry={cyl360LedGeo}
-          position={[0, 6.26, 0]}
+          position={[0, cyl360Height * 0.5 - 0.06, 0]}
           rotation={[Math.PI / 2, 0, 0]}
         >
           <meshStandardMaterial
             color="#0b1120"
             emissive="#38bdf8"
             emissiveIntensity={1.55}
-            toneMapped={false}
-          />
-        </mesh>
-        <mesh
-          geometry={cyl360LedGeo}
-          position={[0, -6.26, 0]}
-          rotation={[Math.PI / 2, 0, 0]}
-        >
-          <meshStandardMaterial
-            color="#0b1120"
-            emissive="#fbbf24"
-            emissiveIntensity={1.35}
             toneMapped={false}
           />
         </mesh>
