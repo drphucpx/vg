@@ -101,6 +101,83 @@ export interface DriveScanResult {
   message?: string;
 }
 
+/**
+ * Static Edge-CDN manifest for pre-optimized 3-tier scenes (works reliably on Vercel
+ * serverless functions where public/ is served from Edge CDN rather than Lambda disk).
+ */
+const BUNDLED_CDN_SCENES: SceneItem[] = [
+  {
+    id: "demo-scene-Anh1",
+    name: "Anh1",
+    fileName: "Anh1.JPG",
+    url: "/demo/Anh1.JPG",
+    previewUrl: "/demo/fast/Anh1.JPG",
+    thumbnailUrl: "/demo/thumbs/Anh1.JPG",
+    mode: "curved",
+    isDefault: true,
+    width: 2560,
+    height: 1180,
+    updatedAt: "2026-12-14T00:00:00.000Z",
+    source: "demo",
+  },
+  {
+    id: "demo-scene-Anh3",
+    name: "Anh3",
+    fileName: "Anh3.jpg",
+    url: "/demo/Anh3.jpg",
+    previewUrl: "/demo/fast/Anh3.jpg",
+    thumbnailUrl: "/demo/thumbs/Anh3.jpg",
+    mode: "cylinder360",
+    isDefault: false,
+    width: 4096,
+    height: 1149,
+    updatedAt: "2026-12-14T00:00:00.000Z",
+    source: "demo",
+  },
+  {
+    id: "demo-scene-Anh4",
+    name: "Anh4",
+    fileName: "Anh4.jpg",
+    url: "/demo/Anh4.jpg",
+    previewUrl: "/demo/fast/Anh4.jpg",
+    thumbnailUrl: "/demo/thumbs/Anh4.jpg",
+    mode: "cylinder360",
+    isDefault: false,
+    width: 4096,
+    height: 934,
+    updatedAt: "2026-12-14T00:00:00.000Z",
+    source: "demo",
+  },
+  {
+    id: "demo-scene-Anh5",
+    name: "Anh5",
+    fileName: "Anh5.jpg",
+    url: "/demo/Anh5.jpg",
+    previewUrl: "/demo/fast/Anh5.jpg",
+    thumbnailUrl: "/demo/thumbs/Anh5.jpg",
+    mode: "cylinder360",
+    isDefault: false,
+    width: 4096,
+    height: 949,
+    updatedAt: "2026-12-14T00:00:00.000Z",
+    source: "demo",
+  },
+  {
+    id: "demo-scene-Anh6",
+    name: "Anh6",
+    fileName: "Anh6.jpg",
+    url: "/demo/Anh6.jpg",
+    previewUrl: "/demo/fast/Anh6.jpg",
+    thumbnailUrl: "/demo/thumbs/Anh6.jpg",
+    mode: "curved",
+    isDefault: false,
+    width: 4096,
+    height: 705,
+    updatedAt: "2026-12-14T00:00:00.000Z",
+    source: "demo",
+  },
+];
+
 function scanLocalDemoDirectory(): { scenes: SceneItem[]; tracks: MusicTrack[] } {
   const demoDir = path.join(process.cwd(), "public", "demo");
   const deletedIds = new Set(getDeletedDemoSceneIds());
@@ -158,12 +235,18 @@ function scanLocalDemoDirectory(): { scenes: SceneItem[]; tracks: MusicTrack[] }
     }
   }
 
+  // Fallback to static Edge-CDN manifest when public/ isn't mounted in Serverless Lambda
+  const effectiveScenes =
+    scenes.length > 0
+      ? scenes
+      : BUNDLED_CDN_SCENES.filter((s) => s.isDefault || !deletedIds.has(s.id));
+
   // Merge local uploads stored in public/uploads
   const uploadedScenes = getUploadedScenes();
   const uploadedTracks = getUploadedTracks();
 
   return {
-    scenes: sortScenesWithDefaultFirst([...scenes, ...uploadedScenes]),
+    scenes: sortScenesWithDefaultFirst([...effectiveScenes, ...uploadedScenes]),
     tracks: sortTracksNumerically([...tracks, ...uploadedTracks]),
   };
 }

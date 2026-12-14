@@ -67,7 +67,7 @@ function loadSceneTexture(
 
 /**
  * Custom NaN-safe GPU Photo-Enhancement Shader:
- * - Smooth Hermite/Bicubic sub-texel filtering (eliminates blocky pixelation)
+ * - Smooth Quintic/Bicubic sub-texel filtering (eliminates blocky pixelation)
  * - AMD FidelityFX CAS (Contrast-Adaptive Sharpening) for crisp edges without halos
  * - Built-in silky crossfade (uFade) between previous and current scenes
  */
@@ -90,18 +90,15 @@ const CRISP_PANORAMA_FRAGMENT = /* glsl */ `
   uniform float uSharpness;
   varying vec2 vUv;
 
-  // Smooth bicubic-like Catmull-Rom 4-tap filter to eliminate square pixelation
   vec3 sampleSmooth(sampler2D tex, vec2 uv, vec2 texSize) {
     vec2 px = uv * texSize + 0.5;
     vec2 i = floor(px);
     vec2 f = px - i;
-    // Quintic smoothstep interpolation kills bilinear diamond/block artifacts
     f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     vec2 smoothUv = (i + f - 0.5) / texSize;
     return texture2D(tex, smoothUv).rgb;
   }
 
-  // AMD FidelityFX CAS (Contrast-Adaptive Sharpening) — NaN-safe
   vec3 sampleCAS(sampler2D tex, vec2 uv, vec2 texSize, float sharpness) {
     vec2 inv = 1.0 / max(texSize, vec2(1.0));
     vec3 c = sampleSmooth(tex, uv, texSize);
@@ -113,7 +110,6 @@ const CRISP_PANORAMA_FRAGMENT = /* glsl */ `
     vec3 mn = min(c, min(min(n, s), min(w, e)));
     vec3 mx = max(c, max(max(n, s), max(w, e)));
 
-    // Adaptive weight prevents over-sharpening bright highlights or high-contrast ringing
     vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.001)), 0.0, 1.0);
     amp = sqrt(max(amp, vec3(0.0001)));
 
@@ -136,10 +132,9 @@ const CRISP_PANORAMA_FRAGMENT = /* glsl */ `
       col = mix(prevCol, col, smoothstep(0.0, 1.0, uFade));
     }
 
-    // Subtle micro-contrast polish while preserving exact photographic tones
     vec3 luma = vec3(dot(col, vec3(0.2126, 0.7152, 0.0722)));
-    col = mix(luma, col, 1.06);
-    col = clamp((col - 0.5) * 1.04 + 0.5, 0.0, 1.0);
+    col = mix(luma, col, 1.05);
+    col = clamp((col - 0.5) * 1.03 + 0.5, 0.0, 1.0);
 
     gl_FragColor = vec4(col, 1.0);
   }
@@ -158,7 +153,6 @@ export function ScenicBackdrop({
   const [texAspect, setTexAspect] = useState<number>(2.4);
   const fadeProgress = useRef(1);
 
-  // Shared 1x1 dark fallback texture so uniforms are always valid WebGL textures
   const fallbackTex = useMemo(() => {
     const data = new Uint8Array([18, 28, 48, 255]);
     const t = new THREE.DataTexture(data, 1, 1);
@@ -166,21 +160,44 @@ export function ScenicBackdrop({
     return t;
   }, []);
 
-  const shaderUniforms = useMemo(
-    () => ({
-      uMap: { value: fallbackTex as THREE.Texture },
-      uPrevMap: { value: fallbackTex as THREE.Texture },
-      uTexSize: { value: new THREE.Vector2(1024, 512) },
-      uPrevTexSize: { value: new THREE.Vector2(1024, 512) },
-      uHasMap: { value: 0 },
-      uHasPrev: { value: 0 },
-      uFade: { value: 1 },
-      uSharpness: { value: 0.48 },
-    }),
+  // Single shared ShaderMaterial instance so mutating .uniforms updates GPU directly!
+  // (Passing a plain object to JSX <shaderMaterial uniforms={...}> gets cloned by Three.js!)
+  const crispMaterial = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uMap: { value: fallbackTex as THREE.Texture },
+          uPrevMap: { value: fallbackTex as THREE.Texture },
+          uTexSize: { value: new THREE.Vector2(1024, 512) },
+          uPrevTexSize: { value: new THREE.Vector2(1024, 512) },
+          uHasMap: { value: 0 },
+          uHasPrev: { value: 0 },
+          uFade: { value: 1 },
+          uSharpness: { value: 0.55 },
+        },
+        vertexShader: CRISP_PANORAMA_VERTEX,
+        fragmentShader: CRISP_PANORAMA_FRAGMENT,
+        side: THREE.BackSide,
+        toneMapped: false,
+      }),
     [fallbackTex]
   );
 
-  // Preload upcoming synchronized scene texture (both instant preview + 4K master during 3-2-1 countdown!)
+  const domeMaterial = useMemo(() => {
+    const mat = crispMaterial.clone();
+    mat.depthWrite = false;
+    return mat;
+  }, [crispMaterial]);
+
+  useEffect(() => {
+    return () => {
+      crispMaterial.dispose();
+      domeMaterial.dispose();
+      fallbackTex.dispose();
+    };
+  }, [crispMaterial, domeMaterial, fallbackTex]);
+
+  // Preload upcoming synchronized scene texture (instant preview + 4K master during 3-2-1)
   useEffect(() => {
     if (!preloadScene?.url) return;
     if (preloadScene.previewUrl && preloadScene.previewUrl !== preloadScene.url) {
@@ -190,7 +207,7 @@ export function ScenicBackdrop({
   }, [preloadScene?.url, preloadScene?.previewUrl, maxAniso]);
 
   // 2-Stage Progressive Loader:
-  // 1) Instant fast preview (~45KB, <100ms) shows immediately so there is NEVER a blank screen
+  // 1) Instant ~45KB preview (<100ms) shows immediately
   // 2) Seamless silent upgrade to crisp 4K master (~450KB) in background
   useEffect(() => {
     if (!activeScene?.url) return;
@@ -213,7 +230,6 @@ export function ScenicBackdrop({
       });
     };
 
-    // If 4K master is already cached in memory, apply it immediately (0ms!)
     const cachedFull = textureCache.get(activeScene.url);
     if (cachedFull) {
       upgradedToFull = true;
@@ -221,7 +237,6 @@ export function ScenicBackdrop({
       return;
     }
 
-    // Stage 1: Load tiny ~45KB preview immediately for instant display
     if (activeScene.previewUrl && activeScene.previewUrl !== activeScene.url) {
       loadSceneTexture(activeScene.previewUrl, maxAniso)
         .then((previewTex) => {
@@ -232,7 +247,6 @@ export function ScenicBackdrop({
         .catch(() => {});
     }
 
-    // Stage 2: Load crisp 4K master and silently upgrade without re-triggering fade
     loadSceneTexture(activeScene.url, maxAniso)
       .then((fullTex) => {
         upgradedToFull = true;
@@ -245,8 +259,7 @@ export function ScenicBackdrop({
     };
   }, [activeScene?.url, activeScene?.previewUrl, maxAniso]);
 
-  // Gentle idle background pre-warmer: caches tiny ~45KB fast previews for all other scenes
-  // so every future scene switch starts in 0ms!
+  // Idle background pre-warmer for instant 0ms scene switching
   useEffect(() => {
     if (!allScenes || allScenes.length <= 1) return;
     let cancelled = false;
@@ -259,45 +272,46 @@ export function ScenicBackdrop({
           await loadSceneTexture(target, maxAniso).catch(() => {});
         }
       }
-    }, 1500);
+    }, 1200);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
   }, [allScenes, activeScene?.id, maxAniso]);
 
-  // Sync shader uniforms cleanly when textures update
+  // Write textures DIRECTLY onto the live ShaderMaterial.uniforms!
   useEffect(() => {
-    if (currentTex) {
-      const img = currentTex.image as { width?: number; height?: number } | undefined;
-      shaderUniforms.uMap.value = currentTex;
-      shaderUniforms.uTexSize.value.set(img?.width || 2048, img?.height || 1024);
-      shaderUniforms.uHasMap.value = 1;
+    const mats = [crispMaterial, domeMaterial];
+    for (const mat of mats) {
+      if (currentTex) {
+        const img = currentTex.image as { width?: number; height?: number } | undefined;
+        mat.uniforms.uMap.value = currentTex;
+        mat.uniforms.uTexSize.value.set(img?.width || 2048, img?.height || 1024);
+        mat.uniforms.uHasMap.value = 1;
+      }
+      if (prevTex) {
+        const pImg = prevTex.image as { width?: number; height?: number } | undefined;
+        mat.uniforms.uPrevMap.value = prevTex;
+        mat.uniforms.uPrevTexSize.value.set(pImg?.width || 2048, pImg?.height || 1024);
+        mat.uniforms.uHasPrev.value = 1;
+      } else {
+        mat.uniforms.uHasPrev.value = 0;
+      }
     }
-    if (prevTex) {
-      const pImg = prevTex.image as { width?: number; height?: number } | undefined;
-      shaderUniforms.uPrevMap.value = prevTex;
-      shaderUniforms.uPrevTexSize.value.set(pImg?.width || 2048, pImg?.height || 1024);
-      shaderUniforms.uHasPrev.value = 1;
-    } else {
-      shaderUniforms.uHasPrev.value = 0;
-    }
-  }, [currentTex, prevTex, shaderUniforms]);
+  }, [currentTex, prevTex, crispMaterial, domeMaterial]);
 
   useFrame((_, delta) => {
     if (fadeProgress.current < 1) {
-      fadeProgress.current = Math.min(1, fadeProgress.current + delta * 1.75);
-      shaderUniforms.uFade.value = fadeProgress.current;
-    } else {
-      shaderUniforms.uFade.value = 1;
+      fadeProgress.current = Math.min(1, fadeProgress.current + delta * 1.85);
     }
+    crispMaterial.uniforms.uFade.value = fadeProgress.current;
+    domeMaterial.uniforms.uFade.value = fadeProgress.current;
   });
 
-  // 1. Dynamic True-Aspect Curved Arc Screen (Anh1 ~2.17:1, Anh2 ~5.81:1 — ZERO stretching!)
+  // 1. Dynamic True-Aspect Curved Arc Screen (Anh1 ~2.17:1, Anh6 ~5.81:1)
   const { curvedGeometry, bezelArcGeo, ledArcGeo, pierPositions, curvedHeight, curvedArc } =
     useMemo(() => {
       const radius = 16.4;
-      // Wide panoramas (like Anh2 5.8:1) gracefully sweep wider (up to 195°) instead of stretching vertically!
       const isUltraWide = texAspect > 3.4;
       const height = isUltraWide ? 8.2 : 9.4;
       const desiredArcLen = height * texAspect;
@@ -346,11 +360,10 @@ export function ScenicBackdrop({
       };
     }, [texAspect]);
 
-  // 2. Full 360° Seamless Cylindrical Panorama Ring (True-aspect 8K!)
+  // 2. Full 360° Seamless Cylindrical Panorama Ring (Anh3, Anh4, Anh5)
   const { cyl360Geo, cyl360RimGeo, cyl360LedGeo, cyl360Height } = useMemo(() => {
     const radius = 14.2;
-    const circumference = Math.PI * 2 * radius; // ~89.2m
-    // Match the loaded 8K panorama's exact natural aspect ratio (e.g. 3.57..4.39 -> ~20m..24m, capped nicely)
+    const circumference = Math.PI * 2 * radius;
     const naturalH = circumference / Math.max(3.2, Math.min(5.2, texAspect));
     const height = Math.max(13.5, Math.min(20.5, naturalH));
     const geo = new THREE.CylinderGeometry(
@@ -381,34 +394,17 @@ export function ScenicBackdrop({
 
   return (
     <group>
-      {/* Mode A: 360° Spherical Equirectangular Sky Dome (2:1 images) */}
+      {/* Mode A: 360° Spherical Equirectangular Sky Dome */}
       <group rotation={[0, -Math.PI / 2, 0]} visible={isSphere360}>
-        <mesh>
+        <mesh material={domeMaterial}>
           <sphereGeometry args={[52, 64, 40]} />
-          <shaderMaterial
-            uniforms={shaderUniforms}
-            vertexShader={CRISP_PANORAMA_VERTEX}
-            fragmentShader={CRISP_PANORAMA_FRAGMENT}
-            side={THREE.BackSide}
-            depthWrite={false}
-            toneMapped={false}
-          />
         </mesh>
       </group>
 
-      {/* Mode B: Full 360° Seamless Cylindrical Panoramic Ring (Anh3, Anh4, Anh5 — True 8K!) */}
+      {/* Mode B: Full 360° Seamless Cylindrical Panoramic Ring (Anh3, Anh4, Anh5) */}
       <group position={[0, cyl360Height * 0.42, 2.4]} rotation={[0, Math.PI, 0]} visible={isCylinder360}>
-        <mesh geometry={cyl360Geo}>
-          <shaderMaterial
-            uniforms={shaderUniforms}
-            vertexShader={CRISP_PANORAMA_VERTEX}
-            fragmentShader={CRISP_PANORAMA_FRAGMENT}
-            side={THREE.BackSide}
-            toneMapped={false}
-          />
-        </mesh>
+        <mesh geometry={cyl360Geo} material={crispMaterial} />
 
-        {/* Outer dark shell */}
         <mesh geometry={cyl360Geo} scale={[1.012, 1.015, 1.012]}>
           <meshStandardMaterial
             color="#0b1220"
@@ -418,7 +414,6 @@ export function ScenicBackdrop({
           />
         </mesh>
 
-        {/* Full 360° Top Architectural Titanium Canopy Ring */}
         <mesh
           geometry={cyl360RimGeo}
           position={[0, cyl360Height * 0.5 + 0.06, 0]}
@@ -432,7 +427,6 @@ export function ScenicBackdrop({
           />
         </mesh>
 
-        {/* Subtle 360° HDR Top Horizon Accent Ring */}
         <mesh
           geometry={cyl360LedGeo}
           position={[0, cyl360Height * 0.5 - 0.06, 0]}
@@ -447,17 +441,9 @@ export function ScenicBackdrop({
         </mesh>
       </group>
 
-      {/* Mode C: Architectural True-Aspect Curved Arc Cinema Screen (Anh1, Anh2) */}
+      {/* Mode C: Architectural True-Aspect Curved Arc Cinema Screen (Anh1, Anh6) */}
       <group position={[0, curvedHeight * 0.5 + 0.35, 2.2]} visible={isCurved}>
-        <mesh geometry={curvedGeometry}>
-          <shaderMaterial
-            uniforms={shaderUniforms}
-            vertexShader={CRISP_PANORAMA_VERTEX}
-            fragmentShader={CRISP_PANORAMA_FRAGMENT}
-            side={THREE.BackSide}
-            toneMapped={false}
-          />
-        </mesh>
+        <mesh geometry={curvedGeometry} material={crispMaterial} />
 
         <mesh geometry={curvedGeometry} scale={[1.015, 1.03, 1.015]}>
           <meshStandardMaterial
