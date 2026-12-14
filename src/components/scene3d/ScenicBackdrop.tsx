@@ -15,8 +15,8 @@ const textureCache = new Map<string, THREE.Texture>();
 const inflightLoads = new Map<string, Promise<THREE.Texture>>();
 
 /**
- * Off-main-thread async image loader with img.decode() + deduplicated cache
- * so 4K textures never stall the 60 FPS WebGL render loop.
+ * Bulletproof async image texture loader with deduplication, off-thread decode,
+ * and max GPU anisotropy (up to 16x) for crisp, fast-loading panoramic images.
  */
 function loadSceneTexture(
   url: string,
@@ -65,81 +65,6 @@ function loadSceneTexture(
   return promise;
 }
 
-/**
- * Custom NaN-safe GPU Photo-Enhancement Shader:
- * - Smooth Quintic/Bicubic sub-texel filtering (eliminates blocky pixelation)
- * - AMD FidelityFX CAS (Contrast-Adaptive Sharpening) for crisp edges without halos
- * - Built-in silky crossfade (uFade) between previous and current scenes
- */
-const CRISP_PANORAMA_VERTEX = /* glsl */ `
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const CRISP_PANORAMA_FRAGMENT = /* glsl */ `
-  uniform sampler2D uMap;
-  uniform sampler2D uPrevMap;
-  uniform vec2 uTexSize;
-  uniform vec2 uPrevTexSize;
-  uniform float uHasMap;
-  uniform float uHasPrev;
-  uniform float uFade;
-  uniform float uSharpness;
-  varying vec2 vUv;
-
-  vec3 sampleSmooth(sampler2D tex, vec2 uv, vec2 texSize) {
-    vec2 px = uv * texSize + 0.5;
-    vec2 i = floor(px);
-    vec2 f = px - i;
-    f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-    vec2 smoothUv = (i + f - 0.5) / texSize;
-    return texture2D(tex, smoothUv).rgb;
-  }
-
-  vec3 sampleCAS(sampler2D tex, vec2 uv, vec2 texSize, float sharpness) {
-    vec2 inv = 1.0 / max(texSize, vec2(1.0));
-    vec3 c = sampleSmooth(tex, uv, texSize);
-    vec3 n = texture2D(tex, uv + vec2(0.0, -inv.y)).rgb;
-    vec3 s = texture2D(tex, uv + vec2(0.0,  inv.y)).rgb;
-    vec3 w = texture2D(tex, uv + vec2(-inv.x, 0.0)).rgb;
-    vec3 e = texture2D(tex, uv + vec2( inv.x, 0.0)).rgb;
-
-    vec3 mn = min(c, min(min(n, s), min(w, e)));
-    vec3 mx = max(c, max(max(n, s), max(w, e)));
-
-    vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.001)), 0.0, 1.0);
-    amp = sqrt(max(amp, vec3(0.0001)));
-
-    float peak = -1.0 / mix(8.0, 5.0, clamp(sharpness, 0.0, 1.0));
-    vec3 weight = amp * peak;
-    vec3 sharpened = (c + (n + s + w + e) * weight) / max(1.0 + 4.0 * weight, vec3(0.001));
-    return clamp(sharpened, 0.0, 1.0);
-  }
-
-  void main() {
-    if (uHasMap < 0.5) {
-      gl_FragColor = vec4(0.08, 0.12, 0.22, 1.0);
-      return;
-    }
-
-    vec3 col = sampleCAS(uMap, vUv, uTexSize, uSharpness);
-
-    if (uHasPrev > 0.5 && uFade < 0.999) {
-      vec3 prevCol = sampleCAS(uPrevMap, vUv, uPrevTexSize, uSharpness);
-      col = mix(prevCol, col, smoothstep(0.0, 1.0, uFade));
-    }
-
-    vec3 luma = vec3(dot(col, vec3(0.2126, 0.7152, 0.0722)));
-    col = mix(luma, col, 1.05);
-    col = clamp((col - 0.5) * 1.03 + 0.5, 0.0, 1.0);
-
-    gl_FragColor = vec4(col, 1.0);
-  }
-`;
-
 export function ScenicBackdrop({
   activeScene,
   preloadScene,
@@ -150,54 +75,23 @@ export function ScenicBackdrop({
 
   const [currentTex, setCurrentTex] = useState<THREE.Texture | null>(null);
   const [prevTex, setPrevTex] = useState<THREE.Texture | null>(null);
-  const [texAspect, setTexAspect] = useState<number>(2.4);
   const fadeProgress = useRef(1);
 
-  const fallbackTex = useMemo(() => {
-    const data = new Uint8Array([18, 28, 48, 255]);
-    const t = new THREE.DataTexture(data, 1, 1);
-    t.needsUpdate = true;
-    return t;
-  }, []);
+  const curvedMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
+  const curvedPrevMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
+  const cyl360MatRef = useRef<THREE.MeshBasicMaterial | null>(null);
+  const cyl360PrevMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
+  const domeMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
 
-  // Single shared ShaderMaterial instance so mutating .uniforms updates GPU directly!
-  // (Passing a plain object to JSX <shaderMaterial uniforms={...}> gets cloned by Three.js!)
-  const crispMaterial = useMemo(
-    () =>
-      new THREE.ShaderMaterial({
-        uniforms: {
-          uMap: { value: fallbackTex as THREE.Texture },
-          uPrevMap: { value: fallbackTex as THREE.Texture },
-          uTexSize: { value: new THREE.Vector2(1024, 512) },
-          uPrevTexSize: { value: new THREE.Vector2(1024, 512) },
-          uHasMap: { value: 0 },
-          uHasPrev: { value: 0 },
-          uFade: { value: 1 },
-          uSharpness: { value: 0.55 },
-        },
-        vertexShader: CRISP_PANORAMA_VERTEX,
-        fragmentShader: CRISP_PANORAMA_FRAGMENT,
-        side: THREE.BackSide,
-        toneMapped: false,
-      }),
-    [fallbackTex]
-  );
+  // Derive natural aspect ratio immediately from scene metadata (zero mid-load geometry jumps!)
+  const texAspect = useMemo(() => {
+    const img = currentTex?.image as { width?: number; height?: number } | undefined;
+    const w = img?.width || activeScene?.width || 2560;
+    const h = img?.height || activeScene?.height || 1180;
+    return Math.max(1.6, Math.min(6.0, w / Math.max(1, h)));
+  }, [currentTex, activeScene?.width, activeScene?.height]);
 
-  const domeMaterial = useMemo(() => {
-    const mat = crispMaterial.clone();
-    mat.depthWrite = false;
-    return mat;
-  }, [crispMaterial]);
-
-  useEffect(() => {
-    return () => {
-      crispMaterial.dispose();
-      domeMaterial.dispose();
-      fallbackTex.dispose();
-    };
-  }, [crispMaterial, domeMaterial, fallbackTex]);
-
-  // Preload upcoming synchronized scene texture (instant preview + 4K master during 3-2-1)
+  // Preload upcoming synchronized scene texture (both 50KB preview + 4K master during 3-2-1 countdown)
   useEffect(() => {
     if (!preloadScene?.url) return;
     if (preloadScene.previewUrl && preloadScene.previewUrl !== preloadScene.url) {
@@ -207,20 +101,15 @@ export function ScenicBackdrop({
   }, [preloadScene?.url, preloadScene?.previewUrl, maxAniso]);
 
   // 2-Stage Progressive Loader:
-  // 1) Instant ~45KB preview (<100ms) shows immediately
-  // 2) Seamless silent upgrade to crisp 4K master (~450KB) in background
+  // 1) Instant ~45KB preview (<100ms) displays immediately so there is NEVER a blank screen
+  // 2) Seamless background upgrade to crisp 4K master (~450KB)
   useEffect(() => {
     if (!activeScene?.url) return;
     let cancelled = false;
     let upgradedToFull = false;
 
-    const applyTexture = (tex: THREE.Texture, animateCrossfade: boolean) => {
+    const applyTex = (tex: THREE.Texture, animateCrossfade: boolean) => {
       if (cancelled) return;
-      const img = tex.image as { width?: number; height?: number } | undefined;
-      const w = img?.width || 1920;
-      const h = img?.height || 1080;
-      setTexAspect(Math.max(1.6, Math.min(6.0, w / h)));
-
       setCurrentTex((old) => {
         if (animateCrossfade && old && old !== tex) {
           setPrevTex(old);
@@ -233,7 +122,7 @@ export function ScenicBackdrop({
     const cachedFull = textureCache.get(activeScene.url);
     if (cachedFull) {
       upgradedToFull = true;
-      applyTexture(cachedFull, true);
+      applyTex(cachedFull, true);
       return;
     }
 
@@ -241,7 +130,7 @@ export function ScenicBackdrop({
       loadSceneTexture(activeScene.previewUrl, maxAniso)
         .then((previewTex) => {
           if (!cancelled && !upgradedToFull) {
-            applyTexture(previewTex, true);
+            applyTex(previewTex, true);
           }
         })
         .catch(() => {});
@@ -250,7 +139,7 @@ export function ScenicBackdrop({
     loadSceneTexture(activeScene.url, maxAniso)
       .then((fullTex) => {
         upgradedToFull = true;
-        applyTexture(fullTex, !activeScene.previewUrl);
+        applyTex(fullTex, !activeScene.previewUrl);
       })
       .catch(() => {});
 
@@ -272,43 +161,39 @@ export function ScenicBackdrop({
           await loadSceneTexture(target, maxAniso).catch(() => {});
         }
       }
-    }, 1200);
+    }, 1000);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
   }, [allScenes, activeScene?.id, maxAniso]);
 
-  // Write textures DIRECTLY onto the live ShaderMaterial.uniforms!
+  // Explicitly trigger Three.js material shader update when texture binds
   useEffect(() => {
-    const mats = [crispMaterial, domeMaterial];
+    const mats = [curvedMatRef.current, cyl360MatRef.current, domeMatRef.current];
     for (const mat of mats) {
-      if (currentTex) {
-        const img = currentTex.image as { width?: number; height?: number } | undefined;
-        mat.uniforms.uMap.value = currentTex;
-        mat.uniforms.uTexSize.value.set(img?.width || 2048, img?.height || 1024);
-        mat.uniforms.uHasMap.value = 1;
-      }
-      if (prevTex) {
-        const pImg = prevTex.image as { width?: number; height?: number } | undefined;
-        mat.uniforms.uPrevMap.value = prevTex;
-        mat.uniforms.uPrevTexSize.value.set(pImg?.width || 2048, pImg?.height || 1024);
-        mat.uniforms.uHasPrev.value = 1;
-      } else {
-        mat.uniforms.uHasPrev.value = 0;
+      if (mat) {
+        mat.map = currentTex;
+        mat.color.set(currentTex ? "#ffffff" : "#1e293b");
+        mat.needsUpdate = true;
       }
     }
-  }, [currentTex, prevTex, crispMaterial, domeMaterial]);
+  }, [currentTex, activeScene?.mode]);
 
   useFrame((_, delta) => {
     if (fadeProgress.current < 1) {
-      fadeProgress.current = Math.min(1, fadeProgress.current + delta * 1.85);
+      fadeProgress.current = Math.min(1, fadeProgress.current + delta * 1.9);
+      if (curvedMatRef.current) curvedMatRef.current.opacity = fadeProgress.current;
+      if (curvedPrevMatRef.current) curvedPrevMatRef.current.opacity = 1 - fadeProgress.current;
+      if (cyl360MatRef.current) cyl360MatRef.current.opacity = fadeProgress.current;
+      if (cyl360PrevMatRef.current) cyl360PrevMatRef.current.opacity = 1 - fadeProgress.current;
+    } else {
+      if (curvedMatRef.current) curvedMatRef.current.opacity = 1;
+      if (cyl360MatRef.current) cyl360MatRef.current.opacity = 1;
     }
-    crispMaterial.uniforms.uFade.value = fadeProgress.current;
-    domeMaterial.uniforms.uFade.value = fadeProgress.current;
   });
 
-  // 1. Dynamic True-Aspect Curved Arc Screen (Anh1 ~2.17:1, Anh6 ~5.81:1)
+  // 1. True-Aspect Curved Arc Cinema Screen (Anh1 ~2.17:1, Anh6 ~5.81:1)
   const { curvedGeometry, bezelArcGeo, ledArcGeo, pierPositions, curvedHeight, curvedArc } =
     useMemo(() => {
       const radius = 16.4;
@@ -396,14 +281,49 @@ export function ScenicBackdrop({
     <group>
       {/* Mode A: 360° Spherical Equirectangular Sky Dome */}
       <group rotation={[0, -Math.PI / 2, 0]} visible={isSphere360}>
-        <mesh material={domeMaterial}>
+        <mesh>
           <sphereGeometry args={[52, 64, 40]} />
+          <meshBasicMaterial
+            ref={domeMatRef}
+            map={currentTex}
+            color={currentTex ? "#ffffff" : "#1e293b"}
+            side={THREE.BackSide}
+            depthWrite={false}
+            toneMapped={false}
+          />
         </mesh>
       </group>
 
       {/* Mode B: Full 360° Seamless Cylindrical Panoramic Ring (Anh3, Anh4, Anh5) */}
-      <group position={[0, cyl360Height * 0.42, 2.4]} rotation={[0, Math.PI, 0]} visible={isCylinder360}>
-        <mesh geometry={cyl360Geo} material={crispMaterial} />
+      <group
+        position={[0, cyl360Height * 0.42, 2.4]}
+        rotation={[0, Math.PI, 0]}
+        visible={isCylinder360}
+      >
+        <mesh geometry={cyl360Geo}>
+          <meshBasicMaterial
+            ref={cyl360MatRef}
+            map={currentTex}
+            color={currentTex ? "#ffffff" : "#1e293b"}
+            side={THREE.BackSide}
+            transparent
+            opacity={1}
+            toneMapped={false}
+          />
+        </mesh>
+
+        {prevTex && fadeProgress.current < 1 && (
+          <mesh geometry={cyl360Geo} scale={[0.996, 0.996, 0.996]}>
+            <meshBasicMaterial
+              ref={cyl360PrevMatRef}
+              map={prevTex}
+              side={THREE.BackSide}
+              transparent
+              opacity={0}
+              toneMapped={false}
+            />
+          </mesh>
+        )}
 
         <mesh geometry={cyl360Geo} scale={[1.012, 1.015, 1.012]}>
           <meshStandardMaterial
@@ -443,7 +363,30 @@ export function ScenicBackdrop({
 
       {/* Mode C: Architectural True-Aspect Curved Arc Cinema Screen (Anh1, Anh6) */}
       <group position={[0, curvedHeight * 0.5 + 0.35, 2.2]} visible={isCurved}>
-        <mesh geometry={curvedGeometry} material={crispMaterial} />
+        <mesh geometry={curvedGeometry}>
+          <meshBasicMaterial
+            ref={curvedMatRef}
+            map={currentTex}
+            color={currentTex ? "#ffffff" : "#1e293b"}
+            side={THREE.BackSide}
+            transparent
+            opacity={1}
+            toneMapped={false}
+          />
+        </mesh>
+
+        {prevTex && fadeProgress.current < 1 && (
+          <mesh geometry={curvedGeometry} scale={[0.996, 0.996, 0.996]}>
+            <meshBasicMaterial
+              ref={curvedPrevMatRef}
+              map={prevTex}
+              side={THREE.BackSide}
+              transparent
+              opacity={0}
+              toneMapped={false}
+            />
+          </mesh>
+        )}
 
         <mesh geometry={curvedGeometry} scale={[1.015, 1.03, 1.015]}>
           <meshStandardMaterial
