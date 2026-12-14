@@ -93,11 +93,13 @@ function StudioEnvironmentIBL({ lighting }: { lighting: LightingPreset }) {
 
 function CameraAndMovementRig({
   cameraPreset,
+  isFull360,
   localPlayer,
   joystickVector,
   onContinuousMove,
 }: {
   cameraPreset: CameraPreset;
+  isFull360: boolean;
   localPlayer: PlayerState | undefined;
   joystickVector: React.MutableRefObject<{ x: number; y: number }>;
   onContinuousMove: (
@@ -127,18 +129,24 @@ function CameraAndMovementRig({
   useEffect(() => {
     if (!controlsRef.current) return;
     if (cameraPreset === "overview") {
-      camera.position.set(0, 4.2, 10.4);
-      controlsRef.current.target.set(0, 2.35, -2.2);
+      if (isFull360) {
+        // Center orbit inside the 360° panoramic ring for effortless full 360° rotation!
+        camera.position.set(0, 3.3, 8.2);
+        controlsRef.current.target.set(0, 2.3, 2.4);
+      } else {
+        camera.position.set(0, 4.2, 10.4);
+        controlsRef.current.target.set(0, 2.35, -2.2);
+      }
     } else if (cameraPreset === "closeup") {
       camera.position.set(0, 2.55, 5.7);
-      controlsRef.current.target.set(0, 2.6, -6.5);
+      controlsRef.current.target.set(0, 2.6, isFull360 ? 0.2 : -6.5);
     } else if (cameraPreset === "follow" && localPlayer) {
       const [px, py, pz] = localPlayer.position;
       camera.position.set(px, py + 2.6, pz + 4.2);
       controlsRef.current.target.set(px, py + 1.3, pz - 1.5);
     }
     controlsRef.current.update();
-  }, [cameraPreset, camera]);
+  }, [cameraPreset, isFull360, camera]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -249,8 +257,8 @@ function CameraAndMovementRig({
       makeDefault
       enableDamping
       dampingFactor={0.07}
-      minDistance={2.2}
-      maxDistance={19}
+      minDistance={1.8}
+      maxDistance={isFull360 ? 15.5 : 19}
       maxPolarAngle={Math.PI * 0.485}
       minPolarAngle={0.18}
       target={[0, 2.35, -2.2]}
@@ -403,6 +411,10 @@ export const ScenicLoungeCanvas = forwardRef<
 
         <CameraAndMovementRig
           cameraPreset={cameraPreset}
+          isFull360={
+            activeScene?.mode === "cylinder360" ||
+            activeScene?.mode === "sphere360"
+          }
           localPlayer={localPlayer}
           joystickVector={joystickVector}
           onContinuousMove={onContinuousMove}

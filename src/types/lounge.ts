@@ -1,4 +1,4 @@
-export type SceneMode = "curved" | "sphere360";
+export type SceneMode = "curved" | "cylinder360" | "sphere360";
 
 export interface SceneItem {
   id: string;

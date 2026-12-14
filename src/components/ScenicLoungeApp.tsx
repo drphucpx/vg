@@ -1062,9 +1062,10 @@ export function ScenicLoungeApp() {
                   </span>
                   <span className="text-slate-400">•</span>
                   <span className="text-sky-300">
-                    {activeScene.mode === "sphere360"
-                      ? "Vòm cầu 360°"
-                      : "Màn cong Panoramic"}
+                    {activeScene.mode === "cylinder360" ||
+                    activeScene.mode === "sphere360"
+                      ? "Toàn cảnh Xoay 360°"
+                      : "Màn vòng cung Panoramic"}
                   </span>
                 </div>
               )}

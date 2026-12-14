@@ -30,7 +30,7 @@ export function detectSceneMode(
   width?: number,
   height?: number
 ): SceneMode {
-  if (/360|pano|equi/i.test(fileName)) {
+  if (/equi/i.test(fileName)) {
     return "sphere360";
   }
   if (width && height && height > 0) {
@@ -38,6 +38,9 @@ export function detectSceneMode(
     if (ratio >= 1.9 && ratio <= 2.1) {
       return "sphere360";
     }
+  }
+  if (/360|pano/i.test(fileName)) {
+    return "cylinder360";
   }
   return "curved";
 }
@@ -229,25 +232,28 @@ export async function scanDriveFolder(): Promise<DriveScanResult> {
       }
     }
 
-    // If Drive folder is empty, gracefully fall back to local demo items so 3D scene always renders
-    if (scenes.length === 0) {
-      const local = scanLocalDemoDirectory();
-      return {
-        mode: "google-drive",
-        folderId,
-        scannedAt: new Date().toISOString(),
-        scenes: local.scenes,
-        tracks: tracks.length > 0 ? sortTracksNumerically(tracks) : local.tracks,
-        message: "Thư mục Drive chưa có ảnh, tạm hiển thị cảnh mẫu.",
-      };
-    }
+    // Merge bundled local scenes (e.g. Anh3..Anh5 360°) that aren't in Drive yet
+    const local = scanLocalDemoDirectory();
+    const driveBaseNames = new Set(
+      scenes.map((s) => stripExtension(s.fileName).toLowerCase())
+    );
+    const mergedScenes = [
+      ...scenes,
+      ...local.scenes.filter(
+        (s) => !driveBaseNames.has(stripExtension(s.fileName).toLowerCase())
+      ),
+    ];
 
     return {
       mode: "google-drive",
       folderId,
       scannedAt: new Date().toISOString(),
-      scenes: sortScenesWithDefaultFirst(scenes),
-      tracks: sortTracksNumerically(tracks),
+      scenes: sortScenesWithDefaultFirst(
+        mergedScenes.length > 0 ? mergedScenes : local.scenes
+      ),
+      tracks: sortTracksNumerically(
+        tracks.length > 0 ? tracks : local.tracks
+      ),
     };
   } catch (err) {
     console.error("Google Drive scan failed, falling back to demo:", err);

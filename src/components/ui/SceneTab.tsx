@@ -155,20 +155,20 @@ export function SceneTab({
                   )}
                   <span
                     className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-medium ${
-                      scene.mode === "sphere360"
+                      scene.mode === "sphere360" || scene.mode === "cylinder360"
                         ? "bg-fuchsia-500/25 text-fuchsia-200"
                         : "bg-sky-500/20 text-sky-200"
                     }`}
                   >
-                    {scene.mode === "sphere360" ? (
+                    {scene.mode === "sphere360" || scene.mode === "cylinder360" ? (
                       <>
                         <Globe className="h-2.5 w-2.5" />
-                        Vòm 360°
+                        Xoay 360°
                       </>
                     ) : (
                       <>
                         <Monitor className="h-2.5 w-2.5" />
-                        Màn cong
+                        Vòng cung
                       </>
                     )}
                   </span>

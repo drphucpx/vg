@@ -91,12 +91,14 @@ function hash2d(x, y) {
   return n - Math.floor(n);
 }
 
-// Scene 1: Anh1.png (Default ⭐ - skip if real Anh1.* already exists in public/demo/)
-const hasRealAnh1 = fs
+// Skip generating synthetic fallback PNG scenes when real Anh1..Anh5 photos already exist
+const hasRealScenes = fs
   .readdirSync(demoDir)
-  .some((f) => /^anh1\.(jpg|jpeg|png|webp|avif)$/i.test(f));
+  .filter((f) => /^anh\d+.*\.(jpg|jpeg|webp|avif)$/i.test(f)).length >= 2;
 
-if (!hasRealAnh1) writeRgbPng(path.join(demoDir, "Anh1.png"), 1024, 576, (u, v, x, y) => {
+if (!hasRealScenes) {
+  // Scene 1: Anh1.png (Default ⭐)
+  writeRgbPng(path.join(demoDir, "Anh1.png"), 1024, 576, (u, v, x, y) => {
   const horizon = 0.68;
   // Mountain silhouette height
   const mtnFar =
@@ -332,6 +334,7 @@ writeRgbPng(path.join(demoDir, "Anh5_Alpine_Dawn.png"), 1024, 576, (u, v) => {
   const wt = (v - horizon) / (1 - horizon);
   return lerpRgb([32, 132, 192], [12, 46, 86], wt);
 });
+}
 
 // ============================================================
 // 2. GENERATE PLAYABLE AMBIENT LOUNGE WAV TRACKS (01, 02, 03, 10)
