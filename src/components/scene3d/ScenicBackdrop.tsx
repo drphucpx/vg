@@ -279,8 +279,8 @@ export function ScenicBackdrop({
 
   return (
     <group>
-      {/* Mode A: 360° Spherical Equirectangular Sky Dome */}
-      <group rotation={[0, -Math.PI / 2, 0]} visible={isSphere360}>
+      {/* Mode A: 360° Spherical Equirectangular Sky Dome (seam at +Z behind viewer, center u=0.5 ahead at -Z) */}
+      <group rotation={[0, Math.PI / 2, 0]} visible={isSphere360}>
         <mesh>
           <sphereGeometry args={[52, 64, 40]} />
           <meshBasicMaterial
@@ -294,10 +294,10 @@ export function ScenicBackdrop({
         </mesh>
       </group>
 
-      {/* Mode B: Full 360° Seamless Cylindrical Panoramic Ring (Anh3, Anh4, Anh5) */}
+      {/* Mode B: Full 360° Seamless Cylindrical Panoramic Ring (seam at +Z behind viewer, hero center u=0.5 straight ahead at -Z) */}
       <group
         position={[0, cyl360Height * 0.42, 2.4]}
-        rotation={[0, Math.PI, 0]}
+        rotation={[0, 0, 0]}
         visible={isCylinder360}
       >
         <mesh geometry={cyl360Geo}>
