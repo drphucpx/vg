@@ -7,9 +7,10 @@ import React, {
   useRef,
 } from "react";
 import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
-import { EffectComposer, Bloom } from "@react-three/postprocessing";
+import { EffectComposer, Bloom, Vignette } from "@react-three/postprocessing";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import type {
   CameraPreset,
@@ -54,6 +55,42 @@ interface ScenicLoungeCanvasProps {
   ) => void;
 }
 
+const IBL_INTENSITY: Record<LightingPreset, number> = {
+  dawn: 0.72,
+  day: 1.0,
+  sunset: 0.85,
+  night: 0.48,
+};
+
+/**
+ * Bakes a neutral studio RoomEnvironment IBL onto scene.environment once so
+ * chrome goggles, brushed brass trim, glass railings, and clearcoat surfaces
+ * catch crisp, realistic specular highlights with near-zero per-frame cost.
+ */
+function StudioEnvironmentIBL({ lighting }: { lighting: LightingPreset }) {
+  const { gl, scene } = useThree();
+
+  useEffect(() => {
+    const pmrem = new THREE.PMREMGenerator(gl);
+    const roomEnv = new RoomEnvironment();
+    const envRT = pmrem.fromScene(roomEnv, 0.04);
+    scene.environment = envRT.texture;
+    roomEnv.dispose();
+    pmrem.dispose();
+
+    return () => {
+      scene.environment = null;
+      envRT.dispose();
+    };
+  }, [gl, scene]);
+
+  useEffect(() => {
+    scene.environmentIntensity = IBL_INTENSITY[lighting];
+  }, [scene, lighting]);
+
+  return null;
+}
+
 function CameraAndMovementRig({
   cameraPreset,
   localPlayer,
@@ -72,7 +109,14 @@ function CameraAndMovementRig({
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const keysPressed = useRef<Set<string>>(new Set());
   const lastSyncRef = useRef(0);
-  const posRef = useRef<[number, number, number]>([0, 0, 3.6]);
+  const posRef = useRef<[number, number, number]>([0, 0, 4.4]);
+
+  // Pre-allocated scratch vectors (zero per-frame allocation)
+  const forwardScratch = useRef(new THREE.Vector3());
+  const rightScratch = useRef(new THREE.Vector3());
+  const upVec = useRef(new THREE.Vector3(0, 1, 0));
+  const worldDirScratch = useRef(new THREE.Vector3());
+  const followTargetScratch = useRef(new THREE.Vector3());
 
   useEffect(() => {
     if (localPlayer) {
@@ -80,30 +124,39 @@ function CameraAndMovementRig({
     }
   }, [localPlayer?.targetPosition[0], localPlayer?.targetPosition[2]]);
 
-  // Switch camera smoothly when preset changes
   useEffect(() => {
     if (!controlsRef.current) return;
     if (cameraPreset === "overview") {
-      camera.position.set(0, 4.4, 10.6);
-      controlsRef.current.target.set(0, 2.3, -2.2);
+      camera.position.set(0, 4.2, 10.4);
+      controlsRef.current.target.set(0, 2.35, -2.2);
     } else if (cameraPreset === "closeup") {
-      camera.position.set(0, 2.6, 5.8);
-      controlsRef.current.target.set(0, 2.5, -6.5);
+      camera.position.set(0, 2.55, 5.7);
+      controlsRef.current.target.set(0, 2.6, -6.5);
     } else if (cameraPreset === "follow" && localPlayer) {
       const [px, py, pz] = localPlayer.position;
-      camera.position.set(px, py + 2.8, pz + 4.4);
-      controlsRef.current.target.set(px, py + 1.4, pz - 1.5);
+      camera.position.set(px, py + 2.6, pz + 4.2);
+      controlsRef.current.target.set(px, py + 1.3, pz - 1.5);
     }
     controlsRef.current.update();
   }, [cameraPreset, camera]);
 
-  // WASD & Arrow keys listener (ignoring input/textarea focus)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       const key = e.key.toLowerCase();
-      if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key)) {
+      if (
+        [
+          "w",
+          "a",
+          "s",
+          "d",
+          "arrowup",
+          "arrowdown",
+          "arrowleft",
+          "arrowright",
+        ].includes(key)
+      ) {
         keysPressed.current.add(key);
       }
     };
@@ -121,7 +174,6 @@ function CameraAndMovementRig({
   useFrame((_, delta) => {
     if (!localPlayer) return;
 
-    // Combine WASD + Virtual Joystick
     let moveX = joystickVector.current.x;
     let moveZ = joystickVector.current.y;
 
@@ -136,15 +188,18 @@ function CameraAndMovementRig({
       const nx = moveX / Math.max(1, mag);
       const nz = moveZ / Math.max(1, mag);
 
-      // Compute camera-relative horizontal forward/right
-      const forward = new THREE.Vector3();
+      const forward = forwardScratch.current;
       camera.getWorldDirection(forward);
       forward.y = 0;
       if (forward.lengthSq() < 0.001) forward.set(0, 0, -1);
       forward.normalize();
-      const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
 
-      const worldDir = new THREE.Vector3()
+      const right = rightScratch.current
+        .crossVectors(forward, upVec.current)
+        .normalize();
+
+      const worldDir = worldDirScratch.current
+        .set(0, 0, 0)
         .addScaledVector(right, nx)
         .addScaledVector(forward, -nz);
 
@@ -152,7 +207,6 @@ function CameraAndMovementRig({
       let nextX = posRef.current[0] + worldDir.x * speed * delta;
       let nextZ = posRef.current[2] + worldDir.z * speed * delta;
 
-      // Keep inside circular lounge terrace
       const dx = nextX;
       const dz = nextZ - 2.4;
       const r = Math.hypot(dx, dz);
@@ -175,14 +229,16 @@ function CameraAndMovementRig({
       }
     }
 
-    // Gentle follow camera tracking
     if (cameraPreset === "follow" && controlsRef.current) {
-      const target = new THREE.Vector3(
+      followTargetScratch.current.set(
         posRef.current[0],
-        1.5,
+        1.45,
         posRef.current[2] - 1.2
       );
-      controlsRef.current.target.lerp(target, Math.min(1, delta * 4));
+      controlsRef.current.target.lerp(
+        followTargetScratch.current,
+        Math.min(1, delta * 4)
+      );
       controlsRef.current.update();
     }
   });
@@ -197,7 +253,7 @@ function CameraAndMovementRig({
       maxDistance={19}
       maxPolarAngle={Math.PI * 0.485}
       minPolarAngle={0.18}
-      target={[0, 2.3, -2.2]}
+      target={[0, 2.35, -2.2]}
     />
   );
 }
@@ -241,7 +297,6 @@ export const ScenicLoungeCanvas = forwardRef<
 
       ctx.drawImage(srcCanvas, 0, 0);
 
-      // Add sleek glassmorphic timestamp & scene watermark
       const now = new Date();
       const stamp = new Intl.DateTimeFormat("vi-VN", {
         timeZone: "Asia/Ho_Chi_Minh",
@@ -256,7 +311,10 @@ export const ScenicLoungeCanvas = forwardRef<
 
       const pad = Math.max(20, Math.round(out.width * 0.02));
       const boxH = Math.max(58, Math.round(out.height * 0.075));
-      const boxW = Math.min(out.width - pad * 2, Math.max(360, Math.round(out.width * 0.34)));
+      const boxW = Math.min(
+        out.width - pad * 2,
+        Math.max(360, Math.round(out.width * 0.34))
+      );
 
       ctx.save();
       ctx.fillStyle = "rgba(8, 13, 28, 0.72)";
@@ -298,18 +356,23 @@ export const ScenicLoungeCanvas = forwardRef<
   return (
     <div className="relative h-full w-full">
       <Canvas
-        shadows
+        shadows="percentage"
         dpr={[1, 2]}
-        camera={{ position: [0, 4.4, 10.6], fov: 50, near: 0.1, far: 160 }}
+        camera={{ position: [0, 4.2, 10.4], fov: 48, near: 0.1, far: 180 }}
         gl={{
           preserveDrawingBuffer: true,
           antialias: true,
           powerPreference: "high-performance",
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: 1.06,
+          outputColorSpace: THREE.SRGBColorSpace,
         }}
         onCreated={({ gl }) => {
           glCanvasRef.current = gl.domElement;
         }}
       >
+        <StudioEnvironmentIBL lighting={lighting} />
+
         <ScenicBackdrop activeScene={activeScene} preloadScene={preloadScene} />
 
         <LoungeEnvironment
@@ -345,13 +408,16 @@ export const ScenicLoungeCanvas = forwardRef<
           onContinuousMove={onContinuousMove}
         />
 
+        {/* Selective HDR Bloom (threshold > 1.05 preserves crisp photography) + subtle cinematic Vignette */}
         <EffectComposer multisampling={0}>
           <Bloom
-            intensity={0.42}
-            luminanceThreshold={0.88}
-            luminanceSmoothing={0.35}
+            intensity={0.38}
+            luminanceThreshold={1.08}
+            luminanceSmoothing={0.28}
+            radius={0.34}
             mipmapBlur
           />
+          <Vignette eskil={false} offset={0.24} darkness={0.38} />
         </EffectComposer>
       </Canvas>
     </div>

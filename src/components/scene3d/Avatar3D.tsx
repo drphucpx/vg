@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
 import type { AvatarConfig, PlayerState } from "@/types/lounge";
+import { getProceduralTexturePack } from "./ProceduralMaterials";
 
 interface Avatar3DProps {
   player: PlayerState;
@@ -172,20 +173,50 @@ function MinionEye({
 }) {
   return (
     <group position={[x, 0, 0]} scale={scale}>
-      {/* Shiny metallic silver goggle frame */}
+      {/* Shiny machined chrome goggle frame (reflects Studio RoomEnvironment IBL) */}
       <mesh position={[0, 0, 0.04]} castShadow>
-        <torusGeometry args={[0.115, 0.028, 16, 28]} />
-        <meshStandardMaterial color="#cbd5e1" metalness={0.88} roughness={0.18} />
+        <torusGeometry args={[0.115, 0.028, 18, 32]} />
+        <meshStandardMaterial
+          color="#e2e8f0"
+          metalness={0.96}
+          roughness={0.14}
+          envMapIntensity={1.45}
+        />
       </mesh>
-      {/* Inner goggle barrel */}
+      {/* Inner chrome goggle barrel */}
       <mesh position={[0, 0, 0.01]} rotation={[Math.PI / 2, 0, 0]}>
         <cylinderGeometry args={[0.118, 0.118, 0.08, 24, 1, true]} />
-        <meshStandardMaterial color="#94a3b8" metalness={0.85} roughness={0.22} side={THREE.DoubleSide} />
+        <meshStandardMaterial
+          color="#cbd5e1"
+          metalness={0.94}
+          roughness={0.18}
+          envMapIntensity={1.35}
+          side={THREE.DoubleSide}
+        />
       </mesh>
-      {/* Glossy white eyeball */}
+      {/* Subtle reflective curved glass goggle lens */}
+      <mesh position={[0, 0, 0.068]} scale={[1, 1, 0.25]}>
+        <sphereGeometry args={[0.106, 20, 16]} />
+        <meshPhysicalMaterial
+          color="#e0f2fe"
+          roughness={0.05}
+          clearcoat={1.0}
+          clearcoatRoughness={0.04}
+          transparent
+          opacity={0.14}
+          depthWrite={false}
+          envMapIntensity={1.6}
+        />
+      </mesh>
+      {/* Glossy ceramic white eyeball */}
       <mesh position={[0, 0, 0.015]}>
-        <sphereGeometry args={[0.095, 20, 20]} />
-        <meshStandardMaterial color="#ffffff" roughness={0.15} />
+        <sphereGeometry args={[0.095, 22, 22]} />
+        <meshPhysicalMaterial
+          color="#ffffff"
+          roughness={0.1}
+          clearcoat={0.9}
+          clearcoatRoughness={0.06}
+        />
       </mesh>
       {/* Warm brown iris */}
       <mesh position={[0, 0, 0.092]}>
@@ -225,6 +256,7 @@ export function Avatar3D({ player, isLocal, hideHtml, onSelect }: Avatar3DProps)
 
   const currentPos = useRef(new THREE.Vector3(...player.position));
   const targetPos = useRef(new THREE.Vector3(...player.targetPosition));
+  const texPack = useMemo(() => getProceduralTexturePack(), []);
 
   // Give spiky / mohawk Minions the adorable iconic 1-eye cyclops look (like Stuart!)
   const isOneEye = useMemo(
@@ -389,59 +421,113 @@ export function Avatar3D({ player, isLocal, hideHtml, onSelect }: Avatar3DProps)
         document.body.style.cursor = "auto";
       }}
     >
-      {/* Glowing presence halo on lounge deck */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, 0]}>
-        <ringGeometry args={[0.34, 0.43, 28]} />
-        <meshStandardMaterial
-          color={isLocal ? "#38bdf8" : "#facc15"}
-          emissive={isLocal ? "#38bdf8" : "#facc15"}
-          emissiveIntensity={1.5}
+      {/* Soft radial contact shadow grounding the Minion on the deck */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.024, 0]}>
+        <planeGeometry args={[1.05, 1.05]} />
+        <meshBasicMaterial
+          map={texPack.contactShadow}
           transparent
-          opacity={0.78}
+          depthWrite={false}
+        />
+      </mesh>
+
+      {/* Glowing presence halo on lounge deck */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.032, 0]}>
+        <ringGeometry args={[0.34, 0.42, 32]} />
+        <meshStandardMaterial
+          color="#0b1120"
+          emissive={isLocal ? "#38bdf8" : "#facc15"}
+          emissiveIntensity={1.6}
+          transparent
+          opacity={0.82}
           toneMapped={false}
         />
       </mesh>
 
       <group ref={bodyRef}>
-        {/* CUTE STUBBY MINION LEGS & CHUNKY BLACK BOOTS */}
+        {/* CUTE STUBBY MINION LEGS & GLOSSY VULCANIZED BLACK BOOTS */}
         <group ref={leftLegRef} position={[-0.125, 0.3, 0]}>
           <mesh position={[0, -0.1, 0]} castShadow>
             <capsuleGeometry args={[0.072, 0.12, 8, 12]} />
-            <meshStandardMaterial color={av.pantsColor} roughness={0.65} />
+            <meshPhysicalMaterial
+              color={av.pantsColor}
+              bumpMap={texPack.fabricBump}
+              bumpScale={0.01}
+              roughness={0.82}
+              sheen={0.75}
+            />
           </mesh>
           <mesh position={[0, -0.22, 0.045]} castShadow>
             <capsuleGeometry args={[0.075, 0.1, 8, 12]} />
-            <meshStandardMaterial color="#111827" roughness={0.3} metalness={0.25} />
+            <meshPhysicalMaterial
+              color="#0f172a"
+              roughness={0.26}
+              clearcoat={0.65}
+              clearcoatRoughness={0.22}
+            />
           </mesh>
         </group>
 
         <group ref={rightLegRef} position={[0.125, 0.3, 0]}>
           <mesh position={[0, -0.1, 0]} castShadow>
             <capsuleGeometry args={[0.072, 0.12, 8, 12]} />
-            <meshStandardMaterial color={av.pantsColor} roughness={0.65} />
+            <meshPhysicalMaterial
+              color={av.pantsColor}
+              bumpMap={texPack.fabricBump}
+              bumpScale={0.01}
+              roughness={0.82}
+              sheen={0.75}
+            />
           </mesh>
           <mesh position={[0, -0.22, 0.045]} castShadow>
             <capsuleGeometry args={[0.075, 0.1, 8, 12]} />
-            <meshStandardMaterial color="#111827" roughness={0.3} metalness={0.25} />
+            <meshPhysicalMaterial
+              color="#0f172a"
+              roughness={0.26}
+              clearcoat={0.65}
+              clearcoatRoughness={0.22}
+            />
           </mesh>
         </group>
 
-        {/* ICONIC CHUBBY PILL / CAPSULE MINION BODY */}
+        {/* ICONIC CHUBBY PILL / CAPSULE MINION BODY (Pixar Satin-Clearcoat PBR) */}
         <mesh position={[0, 0.78, 0]} castShadow receiveShadow>
-          <capsuleGeometry args={[0.31, 0.44, 18, 28]} />
-          <meshStandardMaterial color={av.skinColor} roughness={0.42} />
+          <capsuleGeometry args={[0.31, 0.44, 20, 32]} />
+          <meshPhysicalMaterial
+            color={av.skinColor}
+            roughness={0.36}
+            clearcoat={0.28}
+            clearcoatRoughness={0.32}
+            sheen={0.25}
+            sheenRoughness={0.6}
+            sheenColor="#fffbeb"
+          />
         </mesh>
 
-        {/* MINION OUTFIT LAYER (Overalls / Jacket / Suit / Hoodie / Dress / Kimono) */}
+        {/* MINION OUTFIT LAYER (Woven Fabric Sheen + Brushed Brass Buttons) */}
         <group>
           {/* Lower Denim/Outfit wrap around bottom of capsule */}
           <mesh position={[0, 0.47, 0]} castShadow>
-            <cylinderGeometry args={[0.322, 0.285, 0.3, 26]} />
-            <meshStandardMaterial color={av.shirtColor} roughness={0.6} />
+            <cylinderGeometry args={[0.322, 0.285, 0.3, 28]} />
+            <meshPhysicalMaterial
+              color={av.shirtColor}
+              bumpMap={texPack.fabricBump}
+              bumpScale={0.012}
+              roughness={0.85}
+              sheen={0.85}
+              sheenRoughness={0.45}
+            />
           </mesh>
           <mesh position={[0, 0.34, 0]} castShadow>
-            <sphereGeometry args={[0.285, 22, 16, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5]} />
-            <meshStandardMaterial color={av.shirtColor} roughness={0.6} />
+            <sphereGeometry args={[0.285, 24, 16, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5]} />
+            <meshPhysicalMaterial
+              color={av.shirtColor}
+              bumpMap={texPack.fabricBump}
+              bumpScale={0.012}
+              roughness={0.85}
+              sheen={0.85}
+              sheenRoughness={0.45}
+            />
           </mesh>
 
           {/* Iconic Minion Overalls Bib, Straps & Pocket (for casual / jacket / hoodie) */}
@@ -450,12 +536,18 @@ export function Avatar3D({ player, isLocal, hideHtml, onSelect }: Avatar3DProps)
               {/* Front Overalls Bib */}
               <mesh position={[0, 0.65, 0.26]} castShadow>
                 <boxGeometry args={[0.28, 0.18, 0.12]} />
-                <meshStandardMaterial color={av.shirtColor} roughness={0.6} />
+                <meshPhysicalMaterial
+                  color={av.shirtColor}
+                  bumpMap={texPack.fabricBump}
+                  bumpScale={0.012}
+                  roughness={0.85}
+                  sheen={0.85}
+                />
               </mesh>
               {/* Cute Front Pocket */}
               <mesh position={[0, 0.61, 0.325]}>
                 <boxGeometry args={[0.15, 0.11, 0.025]} />
-                <meshStandardMaterial color={av.pantsColor} roughness={0.55} />
+                <meshPhysicalMaterial color={av.pantsColor} roughness={0.82} sheen={0.75} />
               </mesh>
               {/* Pocket G-emblem circle */}
               <mesh position={[0, 0.615, 0.342]}>
@@ -465,20 +557,30 @@ export function Avatar3D({ player, isLocal, hideHtml, onSelect }: Avatar3DProps)
               {/* Overalls Shoulder Straps */}
               <mesh position={[-0.17, 0.72, 0.18]} rotation={[0.45, 0, 0.32]}>
                 <boxGeometry args={[0.06, 0.24, 0.04]} />
-                <meshStandardMaterial color={av.shirtColor} roughness={0.6} />
+                <meshPhysicalMaterial color={av.shirtColor} roughness={0.85} sheen={0.85} />
               </mesh>
               <mesh position={[0.17, 0.72, 0.18]} rotation={[0.45, 0, -0.32]}>
                 <boxGeometry args={[0.06, 0.24, 0.04]} />
-                <meshStandardMaterial color={av.shirtColor} roughness={0.6} />
+                <meshPhysicalMaterial color={av.shirtColor} roughness={0.85} sheen={0.85} />
               </mesh>
-              {/* Shiny Overalls Buttons */}
+              {/* Shiny Brushed-Brass Overalls Buttons */}
               <mesh position={[-0.11, 0.72, 0.32]}>
-                <sphereGeometry args={[0.022, 10, 10]} />
-                <meshStandardMaterial color="#1e293b" metalness={0.7} roughness={0.25} />
+                <sphereGeometry args={[0.022, 12, 12]} />
+                <meshStandardMaterial
+                  color="#d4af37"
+                  metalness={0.94}
+                  roughness={0.18}
+                  envMapIntensity={1.4}
+                />
               </mesh>
               <mesh position={[0.11, 0.72, 0.32]}>
-                <sphereGeometry args={[0.022, 10, 10]} />
-                <meshStandardMaterial color="#1e293b" metalness={0.7} roughness={0.25} />
+                <sphereGeometry args={[0.022, 12, 12]} />
+                <meshStandardMaterial
+                  color="#d4af37"
+                  metalness={0.94}
+                  roughness={0.18}
+                  envMapIntensity={1.4}
+                />
               </mesh>
             </group>
           )}

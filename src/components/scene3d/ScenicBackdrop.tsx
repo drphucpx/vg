@@ -23,9 +23,10 @@ function loadSceneTexture(url: string): Promise<THREE.Texture> {
       url,
       (tex) => {
         tex.colorSpace = THREE.SRGBColorSpace;
-        tex.minFilter = THREE.LinearFilter;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
         tex.magFilter = THREE.LinearFilter;
-        tex.generateMipmaps = false;
+        tex.generateMipmaps = true;
+        tex.anisotropy = 8;
         tex.needsUpdate = true;
         textureCache.set(url, tex);
         resolve(tex);
@@ -44,13 +45,11 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
   const curvedPrevMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
   const domeMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
 
-  // Preload upcoming synchronized scene texture during 3-2-1 countdown
   useEffect(() => {
     if (!preloadScene?.url) return;
     loadSceneTexture(preloadScene.url).catch(() => {});
   }, [preloadScene?.url]);
 
-  // Load active scene texture and trigger silky crossfade
   useEffect(() => {
     if (!activeScene?.url) return;
     let cancelled = false;
@@ -73,7 +72,6 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
     };
   }, [activeScene?.url]);
 
-  // Ensure Three.js recompiles material shader with USE_MAP whenever texture attaches
   useEffect(() => {
     if (curvedMatRef.current) {
       curvedMatRef.current.map = currentTex;
@@ -87,7 +85,7 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
 
   useFrame((_, delta) => {
     if (fadeProgress.current < 1) {
-      fadeProgress.current = Math.min(1, fadeProgress.current + delta * 1.8);
+      fadeProgress.current = Math.min(1, fadeProgress.current + delta * 1.7);
       if (curvedMatRef.current) {
         curvedMatRef.current.opacity = fadeProgress.current;
       }
@@ -97,16 +95,16 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
     }
   });
 
-  // Curved Panoramic Screen geometry (centered behind lounge, viewer looks toward -Z)
-  const curvedGeometry = useMemo(() => {
-    const radius = 16.5;
-    const height = 9.4;
-    const arc = Math.PI * 0.66;
+  // Cinema-grade curved panoramic screen geometry
+  const { curvedGeometry, bezelArcGeo, ledArcGeo, pierPositions } = useMemo(() => {
+    const radius = 16.6;
+    const height = 9.6;
+    const arc = Math.PI * 0.68;
     const geo = new THREE.CylinderGeometry(
       radius,
       radius,
       height,
-      72,
+      80,
       1,
       true,
       Math.PI - arc / 2,
@@ -117,23 +115,42 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
       uv.setX(i, 1 - uv.getX(i));
     }
     uv.needsUpdate = true;
-    return geo;
-  }, []);
 
-  const frameArcGeo = useMemo(() => {
-    const radius = 16.4;
-    const arc = Math.PI * 0.665;
-    return new THREE.TorusGeometry(radius, 0.08, 12, 80, arc);
+    const bezelArc = new THREE.TorusGeometry(radius - 0.04, 0.16, 14, 96, arc + 0.015);
+    const ledArc = new THREE.TorusGeometry(radius - 0.16, 0.042, 12, 96, arc);
+
+    // Architectural monolithic piers at left & right ends of the curved screen
+    const halfArc = arc / 2;
+    const piers: Array<{ x: number; z: number; rotY: number }> = [
+      {
+        x: Math.sin(Math.PI - halfArc) * radius,
+        z: Math.cos(Math.PI - halfArc) * radius,
+        rotY: -halfArc,
+      },
+      {
+        x: Math.sin(Math.PI + halfArc) * radius,
+        z: Math.cos(Math.PI + halfArc) * radius,
+        rotY: halfArc,
+      },
+    ];
+
+    return {
+      curvedGeometry: geo,
+      bezelArcGeo: bezelArc,
+      ledArcGeo: ledArc,
+      pierPositions: piers,
+    };
   }, []);
 
   const is360 = activeScene?.mode === "sphere360";
+  const arcSpan = Math.PI * 0.68;
 
   return (
     <group>
-      {/* 360° Equirectangular Sky Dome (kept mounted, toggled via visible for zero material churn) */}
+      {/* 360° Equirectangular Sky Dome */}
       <group rotation={[0, -Math.PI / 2, 0]} visible={is360}>
         <mesh>
-          <sphereGeometry args={[46, 48, 32]} />
+          <sphereGeometry args={[52, 64, 40]} />
           <meshBasicMaterial
             ref={domeMatRef}
             map={currentTex}
@@ -145,8 +162,9 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
         </mesh>
       </group>
 
-      {/* Curved Panoramic Screen */}
-      <group position={[0, 4.95, 2.2]} visible={!is360}>
+      {/* Architectural Curved Panoramic Cinema Stage */}
+      <group position={[0, 5.05, 2.2]} visible={!is360}>
+        {/* Primary high-definition curved screen */}
         <mesh geometry={curvedGeometry}>
           <meshBasicMaterial
             ref={curvedMatRef}
@@ -159,6 +177,7 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
           />
         </mesh>
 
+        {/* Smooth crossfade previous scene */}
         {prevTex && fadeProgress.current < 1 && (
           <mesh geometry={curvedGeometry} scale={[0.996, 0.996, 0.996]}>
             <meshBasicMaterial
@@ -172,41 +191,107 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
           </mesh>
         )}
 
-        {/* Architectural dark backing shell */}
-        <mesh geometry={curvedGeometry} scale={[1.012, 1.02, 1.012]}>
+        {/* Brushed dark-titanium architectural rear housing */}
+        <mesh geometry={curvedGeometry} scale={[1.015, 1.03, 1.015]}>
           <meshStandardMaterial
-            color="#0b1120"
-            metalness={0.8}
-            roughness={0.35}
+            color="#0b1220"
+            metalness={0.85}
+            roughness={0.32}
             side={THREE.FrontSide}
           />
         </mesh>
 
-        {/* Glowing Top & Bottom Rim Frames */}
+        {/* Sculpted Brushed-Titanium Top & Bottom Canopy Bezels */}
         <mesh
-          geometry={frameArcGeo}
+          geometry={bezelArcGeo}
+          position={[0, 4.86, 0]}
+          rotation={[Math.PI / 2, 0, Math.PI / 2 - (arcSpan + 0.015) / 2]}
+        >
+          <meshStandardMaterial
+            color="#1e293b"
+            metalness={0.88}
+            roughness={0.26}
+            envMapIntensity={1.2}
+          />
+        </mesh>
+        <mesh
+          geometry={bezelArcGeo}
+          position={[0, -4.86, 0]}
+          rotation={[Math.PI / 2, 0, Math.PI / 2 - (arcSpan + 0.015) / 2]}
+        >
+          <meshStandardMaterial
+            color="#1e293b"
+            metalness={0.88}
+            roughness={0.26}
+            envMapIntensity={1.2}
+          />
+        </mesh>
+
+        {/* Selective HDR Edge Accent Light Strips (threshold > 1.08 feeds crisp bloom) */}
+        <mesh
+          geometry={ledArcGeo}
           position={[0, 4.74, 0]}
-          rotation={[Math.PI / 2, 0, Math.PI / 2 - (Math.PI * 0.665) / 2]}
+          rotation={[Math.PI / 2, 0, Math.PI / 2 - arcSpan / 2]}
         >
           <meshStandardMaterial
-            color="#38bdf8"
+            color="#0b1120"
             emissive="#38bdf8"
-            emissiveIntensity={1.2}
+            emissiveIntensity={1.65}
             toneMapped={false}
           />
         </mesh>
         <mesh
-          geometry={frameArcGeo}
+          geometry={ledArcGeo}
           position={[0, -4.74, 0]}
-          rotation={[Math.PI / 2, 0, Math.PI / 2 - (Math.PI * 0.665) / 2]}
+          rotation={[Math.PI / 2, 0, Math.PI / 2 - arcSpan / 2]}
         >
           <meshStandardMaterial
-            color="#818cf8"
-            emissive="#818cf8"
-            emissiveIntensity={1.1}
+            color="#0b1120"
+            emissive="#fbbf24"
+            emissiveIntensity={1.45}
             toneMapped={false}
           />
         </mesh>
+
+        {/* Left & Right Architectural Monolithic Piers rising from water */}
+        {pierPositions.map((pier, idx) => (
+          <group
+            key={idx}
+            position={[pier.x, -0.3, pier.z]}
+            rotation={[0, pier.rotY, 0]}
+          >
+            {/* Dark titanium vertical column */}
+            <mesh castShadow>
+              <boxGeometry args={[0.42, 10.6, 0.56]} />
+              <meshStandardMaterial
+                color="#0f172a"
+                metalness={0.85}
+                roughness={0.28}
+                envMapIntensity={1.2}
+              />
+            </mesh>
+            {/* Brushed champagne brass vertical trim inlay */}
+            <mesh position={[0, 0, 0.29]}>
+              <boxGeometry args={[0.07, 9.7, 0.04]} />
+              <meshStandardMaterial
+                color="#d4af37"
+                metalness={0.92}
+                roughness={0.22}
+                envMapIntensity={1.35}
+              />
+            </mesh>
+            {/* Warm vertical architectural sconce glow */}
+            <mesh position={[0, -3.5, 0.31]}>
+              <boxGeometry args={[0.14, 1.4, 0.03]} />
+              <meshStandardMaterial
+                color="#1c1917"
+                emissive="#fbbf24"
+                emissiveIntensity={1.85}
+                toneMapped={false}
+              />
+            </mesh>
+          </group>
+        ))}
       </group>
     </group>
   );
