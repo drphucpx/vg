@@ -16,6 +16,7 @@ import {
 interface LoungeEnvironmentProps {
   lighting: LightingPreset;
   is360Mode: boolean;
+  disableFog?: boolean;
   moveMarker: [number, number, number] | null;
   onFloorClick: (point: [number, number, number]) => void;
   onSeatClick: (seat: (typeof LOUNGE_SEATS)[number]) => void;
@@ -518,6 +519,7 @@ function GlassBalustradeArc() {
 export function LoungeEnvironment({
   lighting,
   is360Mode,
+  disableFog = false,
   moveMarker,
   onFloorClick,
   onSeatClick,
@@ -616,7 +618,8 @@ export function LoungeEnvironment({
 
   return (
     <>
-      {!is360Mode && <fog attach="fog" args={[cfg.fog, 26, 72]} />}
+      <color attach="background" args={[cfg.skyMid]} />
+      {!is360Mode && !disableFog && <fog attach="fog" args={[cfg.fog, 28, 78]} />}
 
       {/* Custom Atmospheric Gradient Sky Dome (when not in 360° photo mode) */}
       {!is360Mode && (

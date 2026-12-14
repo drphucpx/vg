@@ -139,20 +139,23 @@ function CameraAndMovementRig({
     if (cameraPreset === "overview") {
       if (isFull360) {
         // Wide-angle sweeping 360° view angled higher up so the full upper vista & sky shine
-        camera.position.set(0, 2.4, 8.8);
-        controlsRef.current.target.set(0, 4.6, 2.4);
+        camera.position.set(0, 2.3, 8.6);
+        controlsRef.current.target.set(0, 4.4, 2.4);
       } else {
-        camera.position.set(0, 4.2, 10.4);
-        controlsRef.current.target.set(0, 2.35, -2.2);
+        camera.position.set(0, 4.0, 10.2);
+        controlsRef.current.target.set(0, 2.55, -2.0);
       }
     } else if (cameraPreset === "closeup") {
-      camera.position.set(0, 2.55, 5.7);
-      controlsRef.current.target.set(0, isFull360 ? 4.2 : 2.6, isFull360 ? 0.2 : -6.5);
+      camera.position.set(0, 2.45, 5.5);
+      controlsRef.current.target.set(0, isFull360 ? 4.2 : 2.6, isFull360 ? 0.6 : -6.5);
     } else if (cameraPreset === "follow" && localPlayer) {
       const [px, py, pz] = localPlayer.position;
-      camera.position.set(px, py + 2.6, pz + 4.2);
-      controlsRef.current.target.set(px, py + 1.3, pz - 1.5);
+      camera.position.set(px, Math.max(1.8, py + 2.5), pz + 4.2);
+      controlsRef.current.target.set(px, py + 1.45, pz - 1.5);
     }
+    controlsRef.current.maxPolarAngle = isFull360
+      ? Math.PI * 0.82
+      : Math.PI * 0.62;
     controlsRef.current.update();
   }, [cameraPreset, isFull360, camera]);
 
@@ -188,6 +191,42 @@ function CameraAndMovementRig({
   }, []);
 
   useFrame((_, delta) => {
+    const controls = controlsRef.current;
+
+    // 1. Dynamic anti-occlusion camera guard (runs every frame so camera NEVER dips
+    //    below the terrace deck/furniture/water or pierces outside the 360° cylinder wall)
+    if (controls) {
+      const MIN_CAM_Y = 1.18; // Strictly above marble deck (0.02), table (0.49), railing (0.85), chairs (0.90)
+      const dist = Math.max(0.5, camera.position.distanceTo(controls.target));
+      const cosMax = THREE.MathUtils.clamp(
+        (MIN_CAM_Y - controls.target.y) / dist,
+        -0.965,
+        0.965
+      );
+      const safeMaxPolar = Math.acos(cosMax);
+      const hardMaxPolar = isFull360 ? Math.PI * 0.82 : Math.PI * 0.62;
+      controls.maxPolarAngle = Math.min(hardMaxPolar, safeMaxPolar);
+
+      if (camera.position.y < MIN_CAM_Y) {
+        camera.position.y = MIN_CAM_Y;
+        camera.lookAt(controls.target);
+      }
+
+      // Keep camera strictly inside the 360° cylindrical wall (radius 19.5m centered at z = 2.4)
+      if (isFull360) {
+        const cx = camera.position.x;
+        const cz = camera.position.z - 2.4;
+        const horizR = Math.hypot(cx, cz);
+        const maxCamR = 15.6;
+        if (horizR > maxCamR) {
+          const scale = maxCamR / horizR;
+          camera.position.x = cx * scale;
+          camera.position.z = 2.4 + cz * scale;
+          camera.lookAt(controls.target);
+        }
+      }
+    }
+
     if (!localPlayer) return;
 
     let moveX = joystickVector.current.x;
@@ -259,17 +298,21 @@ function CameraAndMovementRig({
     }
   });
 
+  // NOTE: Do NOT pass inline array `target={[...]}` or `maxPolarAngle` as JSX props —
+  // inline arrays reset controls.target on every React re-render and push 360° cameras off-center!
+  // Both target and dynamic floor-safe maxPolarAngle are managed imperatively via controlsRef.
   return (
     <OrbitControls
       ref={controlsRef}
       makeDefault
       enableDamping
       dampingFactor={0.07}
-      minDistance={1.8}
-      maxDistance={isFull360 ? 15.0 : 19}
-      maxPolarAngle={isFull360 ? Math.PI * 0.72 : Math.PI * 0.56}
+      enablePan={false}
+      minDistance={isFull360 ? 0.65 : 2.2}
+      maxDistance={isFull360 ? 12.8 : 15.5}
+      minAzimuthAngle={isFull360 ? -Infinity : -Math.PI * 0.42}
+      maxAzimuthAngle={isFull360 ? Infinity : Math.PI * 0.42}
       minPolarAngle={0.14}
-      target={[0, 2.35, -2.2]}
     />
   );
 }
@@ -399,6 +442,10 @@ export const ScenicLoungeCanvas = forwardRef<
         <LoungeEnvironment
           lighting={lighting}
           is360Mode={activeScene?.mode === "sphere360"}
+          disableFog={
+            activeScene?.mode === "cylinder360" ||
+            activeScene?.mode === "sphere360"
+          }
           moveMarker={moveMarker}
           onFloorClick={onFloorClick}
           onSeatClick={onSeatClick}
@@ -442,7 +489,7 @@ export const ScenicLoungeCanvas = forwardRef<
             radius={0.3}
             mipmapBlur
           />
-          <Vignette eskil={false} offset={0.24} darkness={0.34} />
+          <Vignette eskil={false} offset={0.28} darkness={0.18} />
         </EffectComposer>
       </Canvas>
     </div>

@@ -76,6 +76,7 @@ export function ScenicBackdrop({
   const [currentTex, setCurrentTex] = useState<THREE.Texture | null>(null);
   const [prevTex, setPrevTex] = useState<THREE.Texture | null>(null);
   const fadeProgress = useRef(1);
+  const fadeDoneCleared = useRef(true);
 
   const curvedMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
   const curvedPrevMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
@@ -114,6 +115,7 @@ export function ScenicBackdrop({
         if (animateCrossfade && old && old !== tex) {
           setPrevTex(old);
           fadeProgress.current = 0;
+          fadeDoneCleared.current = false;
         }
         return tex;
       });
@@ -182,14 +184,14 @@ export function ScenicBackdrop({
 
   useFrame((_, delta) => {
     if (fadeProgress.current < 1) {
-      fadeProgress.current = Math.min(1, fadeProgress.current + delta * 1.9);
-      if (curvedMatRef.current) curvedMatRef.current.opacity = fadeProgress.current;
-      if (curvedPrevMatRef.current) curvedPrevMatRef.current.opacity = 1 - fadeProgress.current;
-      if (cyl360MatRef.current) cyl360MatRef.current.opacity = fadeProgress.current;
-      if (cyl360PrevMatRef.current) cyl360PrevMatRef.current.opacity = 1 - fadeProgress.current;
-    } else {
-      if (curvedMatRef.current) curvedMatRef.current.opacity = 1;
-      if (cyl360MatRef.current) cyl360MatRef.current.opacity = 1;
+      fadeProgress.current = Math.min(1, fadeProgress.current + delta * 2.2);
+      const fadeOut = 1 - fadeProgress.current;
+      if (curvedPrevMatRef.current) curvedPrevMatRef.current.opacity = fadeOut;
+      if (cyl360PrevMatRef.current) cyl360PrevMatRef.current.opacity = fadeOut;
+      if (fadeProgress.current >= 1 && !fadeDoneCleared.current) {
+        fadeDoneCleared.current = true;
+        setPrevTex(null);
+      }
     }
   });
 
@@ -289,6 +291,7 @@ export function ScenicBackdrop({
             color={currentTex ? "#ffffff" : "#1e293b"}
             side={THREE.BackSide}
             depthWrite={false}
+            fog={false}
             toneMapped={false}
           />
         </mesh>
@@ -300,39 +303,33 @@ export function ScenicBackdrop({
         rotation={[0, 0, 0]}
         visible={isCylinder360}
       >
+        {/* Active 360° photo: always 100% opaque & fog-free, zero outer dark backing shell */}
         <mesh geometry={cyl360Geo}>
           <meshBasicMaterial
             ref={cyl360MatRef}
             map={currentTex}
             color={currentTex ? "#ffffff" : "#1e293b"}
             side={THREE.BackSide}
-            transparent
-            opacity={1}
+            fog={false}
             toneMapped={false}
           />
         </mesh>
 
-        {prevTex && fadeProgress.current < 1 && (
-          <mesh geometry={cyl360Geo} scale={[0.996, 0.996, 0.996]}>
+        {/* Smooth dissolve-out layer during synchronized scene switch */}
+        {prevTex && (
+          <mesh geometry={cyl360Geo} scale={[0.994, 0.994, 0.994]}>
             <meshBasicMaterial
               ref={cyl360PrevMatRef}
               map={prevTex}
               side={THREE.BackSide}
               transparent
-              opacity={0}
+              opacity={1}
+              depthWrite={false}
+              fog={false}
               toneMapped={false}
             />
           </mesh>
         )}
-
-        <mesh geometry={cyl360Geo} scale={[1.012, 1.015, 1.012]}>
-          <meshStandardMaterial
-            color="#0b1220"
-            metalness={0.82}
-            roughness={0.35}
-            side={THREE.FrontSide}
-          />
-        </mesh>
 
         <mesh
           geometry={cyl360RimGeo}
@@ -363,39 +360,32 @@ export function ScenicBackdrop({
 
       {/* Mode C: Architectural True-Aspect Curved Arc Cinema Screen (Anh1, Anh6) */}
       <group position={[0, curvedHeight * 0.5 + 0.35, 2.2]} visible={isCurved}>
+        {/* Active curved photo: opaque, DoubleSide & fog-free — no black backing shell that could occlude camera */}
         <mesh geometry={curvedGeometry}>
           <meshBasicMaterial
             ref={curvedMatRef}
             map={currentTex}
             color={currentTex ? "#ffffff" : "#1e293b"}
-            side={THREE.BackSide}
-            transparent
-            opacity={1}
+            side={THREE.DoubleSide}
+            fog={false}
             toneMapped={false}
           />
         </mesh>
 
-        {prevTex && fadeProgress.current < 1 && (
-          <mesh geometry={curvedGeometry} scale={[0.996, 0.996, 0.996]}>
+        {prevTex && (
+          <mesh geometry={curvedGeometry} scale={[0.994, 0.994, 0.994]}>
             <meshBasicMaterial
               ref={curvedPrevMatRef}
               map={prevTex}
-              side={THREE.BackSide}
+              side={THREE.DoubleSide}
               transparent
-              opacity={0}
+              opacity={1}
+              depthWrite={false}
+              fog={false}
               toneMapped={false}
             />
           </mesh>
         )}
-
-        <mesh geometry={curvedGeometry} scale={[1.015, 1.03, 1.015]}>
-          <meshStandardMaterial
-            color="#0b1220"
-            metalness={0.85}
-            roughness={0.32}
-            side={THREE.FrontSide}
-          />
-        </mesh>
 
         <mesh
           geometry={bezelArcGeo}
