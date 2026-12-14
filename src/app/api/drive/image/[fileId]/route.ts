@@ -13,6 +13,7 @@ export async function GET(
 ) {
   const { fileId } = await context.params;
   const isThumb = req.nextUrl.searchParams.get("thumb") === "1";
+  const isFast = req.nextUrl.searchParams.get("fast") === "1";
   const token = await getGoogleServiceAccountToken();
 
   if (!token) {
@@ -23,7 +24,7 @@ export async function GET(
   }
 
   try {
-    // First check metadata for high-res Google CDN WebP thumbnail (handles >5MB images smoothly at 2K WebP!)
+    // 3-tier Google Edge WebP resizing: 320px UI thumb (~8KB), 1280px instant preview (~50KB), 3072px crisp WebP
     const metaRes = await fetch(
       `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
         fileId
@@ -38,9 +39,8 @@ export async function GET(
         size?: string;
       };
       const fileSize = Number(meta.size || 0);
-      // Use Google's edge 8K WebP resizing for thumbnails or large (>5MB) panoramas
-      if (meta.thumbnailLink && (isThumb || fileSize > 5 * 1024 * 1024)) {
-        const targetDim = isThumb ? "w640-rw" : "w8192-rw";
+      if (meta.thumbnailLink && (isThumb || isFast || fileSize > 2 * 1024 * 1024)) {
+        const targetDim = isThumb ? "w320-rw" : isFast ? "w1280-rw" : "w3072-rw";
         const optimizedUrl = meta.thumbnailLink.replace(/=s\d+.*$/, `=${targetDim}`);
         const optRes = await fetch(optimizedUrl);
         if (optRes.ok) {
@@ -49,7 +49,7 @@ export async function GET(
             status: 200,
             headers: {
               "Content-Type": optRes.headers.get("content-type") || "image/webp",
-              "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
+              "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800",
             },
           });
         }

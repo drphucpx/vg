@@ -36,6 +36,7 @@ export interface ScenicLoungeCanvasHandle {
 interface ScenicLoungeCanvasProps {
   activeScene: SceneItem | null;
   preloadScene: SceneItem | null;
+  allScenes?: SceneItem[];
   lighting: LightingPreset;
   weather: WeatherPreset;
   cameraPreset: CameraPreset;
@@ -273,6 +274,7 @@ export const ScenicLoungeCanvas = forwardRef<
   {
     activeScene,
     preloadScene,
+    allScenes,
     lighting,
     weather,
     cameraPreset,
@@ -381,7 +383,11 @@ export const ScenicLoungeCanvas = forwardRef<
       >
         <StudioEnvironmentIBL lighting={lighting} />
 
-        <ScenicBackdrop activeScene={activeScene} preloadScene={preloadScene} />
+        <ScenicBackdrop
+          activeScene={activeScene}
+          preloadScene={preloadScene}
+          allScenes={allScenes}
+        />
 
         <LoungeEnvironment
           lighting={lighting}

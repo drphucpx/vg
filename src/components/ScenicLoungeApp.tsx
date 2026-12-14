@@ -922,6 +922,7 @@ export function ScenicLoungeApp() {
         ref={canvasRef}
         activeScene={activeScene}
         preloadScene={preloadScene}
+        allScenes={scenes}
         lighting={lighting}
         weather={weather}
         cameraPreset={cameraPreset}

@@ -138,6 +138,8 @@ export function SceneTab({
               <img
                 src={scene.thumbnailUrl || scene.url}
                 alt={scene.name}
+                loading="lazy"
+                decoding="async"
                 className="h-12 w-18 shrink-0 rounded-xl border border-white/15 object-cover bg-slate-900"
               />
               <div className="min-w-0 flex-1">

@@ -121,12 +121,19 @@ function scanLocalDemoDirectory(): { scenes: SceneItem[]; tracks: MusicTrack[] }
         if (!isDefault && deletedIds.has(id)) continue;
 
         const mode = detectSceneMode(fileName);
+        const fastExists = fs.existsSync(path.join(demoDir, "fast", fileName));
+        const thumbExists = fs.existsSync(path.join(demoDir, "thumbs", fileName));
         scenes.push({
           id,
           name: stripExtension(fileName).replace(/_/g, " "),
           fileName,
           url: `/demo/${encodeURIComponent(fileName)}`,
-          thumbnailUrl: `/demo/${encodeURIComponent(fileName)}`,
+          previewUrl: fastExists
+            ? `/demo/fast/${encodeURIComponent(fileName)}`
+            : `/demo/${encodeURIComponent(fileName)}`,
+          thumbnailUrl: thumbExists
+            ? `/demo/thumbs/${encodeURIComponent(fileName)}`
+            : `/demo/${encodeURIComponent(fileName)}`,
           mode,
           isDefault,
           width: mode === "sphere360" ? 2048 : 1920,
@@ -224,11 +231,14 @@ export async function scanDriveFolder(): Promise<DriveScanResult> {
           id: file.id,
           name: stripExtension(file.name),
           fileName: file.name,
-          // Serve pre-optimized 8K Edge CDN static image when available (instant & crisp 8192px),
-          // otherwise stream live from Google Drive proxy at 8K WebP!
+          // Serve pre-optimized 4K Edge CDN static image + 50KB fast preview + 5KB UI thumb when available,
+          // otherwise stream live from Google Drive proxy with 3-tier WebP (?thumb=1 / ?fast=1 / full)!
           url: static8k ? static8k.url : `/api/drive/image/${file.id}`,
+          previewUrl: static8k
+            ? static8k.previewUrl
+            : `/api/drive/image/${file.id}?fast=1`,
           thumbnailUrl: static8k
-            ? static8k.url
+            ? static8k.thumbnailUrl
             : `/api/drive/image/${file.id}?thumb=1`,
           mode: detectSceneMode(file.name, width, height),
           isDefault,

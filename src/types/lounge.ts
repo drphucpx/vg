@@ -5,6 +5,7 @@ export interface SceneItem {
   name: string;
   fileName: string;
   url: string;
+  previewUrl?: string;
   thumbnailUrl?: string;
   mode: SceneMode;
   isDefault: boolean;

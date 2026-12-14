@@ -8,11 +8,16 @@ import type { SceneItem } from "@/types/lounge";
 interface ScenicBackdropProps {
   activeScene: SceneItem | null;
   preloadScene: SceneItem | null;
+  allScenes?: SceneItem[];
 }
 
 const textureCache = new Map<string, THREE.Texture>();
-const loader = new THREE.TextureLoader();
+const inflightLoads = new Map<string, Promise<THREE.Texture>>();
 
+/**
+ * Off-main-thread async image loader with img.decode() + deduplicated cache
+ * so 4K textures never stall the 60 FPS WebGL render loop.
+ */
 function loadSceneTexture(
   url: string,
   maxAnisotropy: number
@@ -20,11 +25,19 @@ function loadSceneTexture(
   const cached = textureCache.get(url);
   if (cached) return Promise.resolve(cached);
 
-  return new Promise((resolve, reject) => {
-    loader.setCrossOrigin("anonymous");
-    loader.load(
-      url,
-      (tex) => {
+  const existing = inflightLoads.get(url);
+  if (existing) return existing;
+
+  const promise = new Promise<THREE.Texture>((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.decoding = "async";
+    img.onload = async () => {
+      try {
+        if (typeof img.decode === "function") {
+          await img.decode().catch(() => {});
+        }
+        const tex = new THREE.Texture(img);
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.minFilter = THREE.LinearMipmapLinearFilter;
         tex.magFilter = THREE.LinearFilter;
@@ -34,12 +47,22 @@ function loadSceneTexture(
         tex.wrapT = THREE.ClampToEdgeWrapping;
         tex.needsUpdate = true;
         textureCache.set(url, tex);
+        inflightLoads.delete(url);
         resolve(tex);
-      },
-      undefined,
-      (err) => reject(err)
-    );
+      } catch (err) {
+        inflightLoads.delete(url);
+        reject(err);
+      }
+    };
+    img.onerror = (err) => {
+      inflightLoads.delete(url);
+      reject(err);
+    };
+    img.src = url;
   });
+
+  inflightLoads.set(url, promise);
+  return promise;
 }
 
 /**
@@ -122,7 +145,11 @@ const CRISP_PANORAMA_FRAGMENT = /* glsl */ `
   }
 `;
 
-export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProps) {
+export function ScenicBackdrop({
+  activeScene,
+  preloadScene,
+  allScenes,
+}: ScenicBackdropProps) {
   const { gl } = useThree();
   const maxAniso = useMemo(() => gl.capabilities.getMaxAnisotropy(), [gl]);
 
@@ -153,39 +180,91 @@ export function ScenicBackdrop({ activeScene, preloadScene }: ScenicBackdropProp
     [fallbackTex]
   );
 
-  // Preload upcoming synchronized scene texture
+  // Preload upcoming synchronized scene texture (both instant preview + 4K master during 3-2-1 countdown!)
   useEffect(() => {
     if (!preloadScene?.url) return;
+    if (preloadScene.previewUrl && preloadScene.previewUrl !== preloadScene.url) {
+      loadSceneTexture(preloadScene.previewUrl, maxAniso).catch(() => {});
+    }
     loadSceneTexture(preloadScene.url, maxAniso).catch(() => {});
-  }, [preloadScene?.url, maxAniso]);
+  }, [preloadScene?.url, preloadScene?.previewUrl, maxAniso]);
 
-  // Load active scene texture + read true natural aspect ratio
+  // 2-Stage Progressive Loader:
+  // 1) Instant fast preview (~45KB, <100ms) shows immediately so there is NEVER a blank screen
+  // 2) Seamless silent upgrade to crisp 4K master (~450KB) in background
   useEffect(() => {
     if (!activeScene?.url) return;
     let cancelled = false;
+    let upgradedToFull = false;
 
-    loadSceneTexture(activeScene.url, maxAniso)
-      .then((tex) => {
-        if (cancelled) return;
-        const img = tex.image as { width?: number; height?: number } | undefined;
-        const w = img?.width || 1920;
-        const h = img?.height || 1080;
-        setTexAspect(Math.max(1.6, Math.min(6.0, w / h)));
+    const applyTexture = (tex: THREE.Texture, animateCrossfade: boolean) => {
+      if (cancelled) return;
+      const img = tex.image as { width?: number; height?: number } | undefined;
+      const w = img?.width || 1920;
+      const h = img?.height || 1080;
+      setTexAspect(Math.max(1.6, Math.min(6.0, w / h)));
 
-        setCurrentTex((old) => {
-          if (old && old !== tex) {
-            setPrevTex(old);
-            fadeProgress.current = 0;
+      setCurrentTex((old) => {
+        if (animateCrossfade && old && old !== tex) {
+          setPrevTex(old);
+          fadeProgress.current = 0;
+        }
+        return tex;
+      });
+    };
+
+    // If 4K master is already cached in memory, apply it immediately (0ms!)
+    const cachedFull = textureCache.get(activeScene.url);
+    if (cachedFull) {
+      upgradedToFull = true;
+      applyTexture(cachedFull, true);
+      return;
+    }
+
+    // Stage 1: Load tiny ~45KB preview immediately for instant display
+    if (activeScene.previewUrl && activeScene.previewUrl !== activeScene.url) {
+      loadSceneTexture(activeScene.previewUrl, maxAniso)
+        .then((previewTex) => {
+          if (!cancelled && !upgradedToFull) {
+            applyTexture(previewTex, true);
           }
-          return tex;
-        });
+        })
+        .catch(() => {});
+    }
+
+    // Stage 2: Load crisp 4K master and silently upgrade without re-triggering fade
+    loadSceneTexture(activeScene.url, maxAniso)
+      .then((fullTex) => {
+        upgradedToFull = true;
+        applyTexture(fullTex, !activeScene.previewUrl);
       })
       .catch(() => {});
 
     return () => {
       cancelled = true;
     };
-  }, [activeScene?.url, maxAniso]);
+  }, [activeScene?.url, activeScene?.previewUrl, maxAniso]);
+
+  // Gentle idle background pre-warmer: caches tiny ~45KB fast previews for all other scenes
+  // so every future scene switch starts in 0ms!
+  useEffect(() => {
+    if (!allScenes || allScenes.length <= 1) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      for (const s of allScenes) {
+        if (cancelled) break;
+        if (s.id === activeScene?.id) continue;
+        const target = s.previewUrl || s.url;
+        if (target && !textureCache.has(target)) {
+          await loadSceneTexture(target, maxAniso).catch(() => {});
+        }
+      }
+    }, 1500);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [allScenes, activeScene?.id, maxAniso]);
 
   // Sync shader uniforms cleanly when textures update
   useEffect(() => {
